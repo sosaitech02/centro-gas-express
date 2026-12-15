@@ -9,6 +9,12 @@
     "pnpm": ">=10.0.0"
   },
   "scripts": {
+    "dev:api": "pnpm --filter @cge/api dev",
+    "dev:web": "pnpm --filter @cge/web dev",
+    "typecheck": "pnpm --filter @cge/api typecheck && pnpm --filter @cge/web typecheck",
+    "lint": "pnpm --filter @cge/api lint && pnpm --filter @cge/web lint",
+    "build": "pnpm --filter @cge/api build && pnpm --filter @cge/web build",
+    "test:api": "pnpm --filter @cge/api test",
     "db:up": "docker compose up -d postgres",
     "db:down": "docker compose down",
     "db:logs": "docker compose logs -f postgres",

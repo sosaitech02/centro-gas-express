@@ -1,7 +1,7 @@
 # CGE — Plan Maestro de Implementación (Implementation Plan)
 
-- **Estado del documento:** `APROBADO (Línea base GATE-01, GATE-02, GATE-03 y GATE-04A)`
-- **Versión:** `0.5.0`
+- **Estado del documento:** `APROBADO (Línea base GATE-01..GATE-04)`
+- **Versión:** `0.6.0`
 - **Última actualización:** `2026-12-15`
 - **Ubicación:** `docs/IMPLEMENTATION-PLAN.md`
 
@@ -13,7 +13,7 @@ Este documento define la hoja de ruta estructurada para construir el sistema int
 
 ### Reglas de lectura para equipos y agentes posteriores
 1. Toda decisión o etapa respeta los marcadores de certeza definidos en [`PROJECT-OVERVIEW.md`](./PROJECT-OVERVIEW.md): **`CONFIRMED`**, **`PROPOSED`**, **`PENDING`** y **`OUT OF SCOPE`**.
-2. Ninguna etapa de codificación puede iniciarse ni darse por cerrada sin cumplir su compuerta respectiva en [`GATES-REGISTRY.md`](./GATES-REGISTRY.md) (al `2026-12-15`, **`GATE-01`, `GATE-02`, `GATE-03` y `GATE-04A`** están **`APPROVED`**; **`GATE-04` global, `GATE-04B`, `GATE-04C` y `GATE-05` a `GATE-07`** permanecen **`PENDING`**).
+2. Ninguna etapa de codificación puede iniciarse ni darse por cerrada sin cumplir su compuerta respectiva en [`GATES-REGISTRY.md`](./GATES-REGISTRY.md) (al `2026-12-15`, **`GATE-01` a `GATE-04` (`04A`, `04B`, `04C`)** están **`APPROVED`**; **`GATE-05` a `GATE-07`** permanecen **`PENDING`**).
 3. El catálogo normativo único de requisitos vive en [`docs/analysis/FUNCTIONAL-REQUIREMENTS.md`](./analysis/FUNCTIONAL-REQUIREMENTS.md) y [`docs/analysis/NON-FUNCTIONAL-REQUIREMENTS.md`](./analysis/NON-FUNCTIONAL-REQUIREMENTS.md).
 
 ---
@@ -60,10 +60,10 @@ Este documento define la hoja de ruta estructurada para construir el sistema int
    - `OQ-001` a `OQ-008`, `PROP-OQ-004` y `PROP-OQ-006` cerradas y aprobadas en [`DECISION-LOG.md`](./DECISION-LOG.md) y [`OPEN-QUESTIONS.md`](./OPEN-QUESTIONS.md).
    - *Regla de enfoque (`DEC-011`):* `OQ-009`..`OQ-015` permanecen diferidas a Segunda Fase sin bloquear el MVP.
 3. **Diseño detallado de arquitectura, BD, RBAC, API e inventario de pantallas (`GATE-03` — `APPROVED`, `2026-12-15`):** Elaborados y aprobados [`SYSTEM-ARCHITECTURE.md`](./architecture/SYSTEM-ARCHITECTURE.md), [`DATABASE-DESIGN.md`](./architecture/DATABASE-DESIGN.md), [`RBAC-MATRIX.md`](./security/RBAC-MATRIX.md) (con `DEC-012`), [`API-CONTRACTS.md`](./architecture/API-CONTRACTS.md) y [`SCREEN-INVENTORY.md`](./ux-ui/SCREEN-INVENTORY.md).
-4. **Validación UX/UI operativa en Stitch y fundación técnica (`GATE-04` — Secuencia oficial `04A → 04B → 04C`):**
+4. **Validación UX/UI operativa en Stitch y fundación técnica (`GATE-04` — `APPROVED`, `2026-12-15`):**
    - **`GATE-04A` (`APPROVED`, `2026-12-15`):** Sistema de diseño Anti-Slop (`DESIGN.md` `v1.0.0` + `assets/14343417912831368013`) y 10 pantallas críticas validadas visualmente `OK` en Stitch.
-   - **`GATE-04B` (`PENDING` — En ejecución):** 11 pantallas restantes en Stitch (`SCR-02`, `SCR-06`..`SCR-13`, `SCR-16`, `SCR-17`).
-   - **`GATE-04C` (`PENDING`):** Fundación técnica (Git inicial, monorepo `apps/api` + `apps/web`, `docker-compose.yml` PostgreSQL local, `prisma/schema.prisma` 40 tablas + seed Sutiaba y suite base de pruebas); abrir `docs/infrastructure/` y `docs/testing/` únicamente en sus fases respectivas.
+   - **`GATE-04B` (`APPROVED`, `2026-12-15`):** 11 pantallas restantes validadas visualmente `OK` en Stitch (**21/21 pantallas aprobadas**).
+   - **`GATE-04C` (`APPROVED`, `2026-12-15`):** Fundación técnica ejecutable completa (`04C.1` Git + monorepo + Docker Postgres 16 + Prisma 40 tablas + seed Sutiaba + `verify-db` + `04C.2` NestJS API + Next.js Web `DESIGN.md` + Jest `13/13 PASS`). Habilita iniciar **Ola 1 del MVP**.
 
 ---
 

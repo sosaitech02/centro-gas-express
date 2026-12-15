@@ -1,0 +1,149 @@
+@import "tailwindcss";
+
+/* ============================================================================
+ * Centro Gas Express (CGE) — Tokens Oficiales de Diseño (DESIGN.md v1.0.0)
+ * 3 Capas Separadas · WCAG 2.2 AA sobre #F7F7F5 · 5 Reglas Anti-Slop
+ * ============================================================================ */
+
+:root {
+  /* Capa 1: Interfaz Operativa CGE */
+  --background: #f7f7f5;
+  --foreground: #0f172a;
+  --card: #ffffff;
+  --card-foreground: #0f172a;
+  --surface-subtle: #fbfbfa;
+  --sidebar: #0f2130;
+  --sidebar-foreground: #f1f5f9;
+  --sidebar-active: #1b4965;
+  --sidebar-accent: #38bdf8;
+
+  --primary: #1b4965;
+  --primary-hover: #14384e;
+  --primary-active: #0e293a;
+  --primary-soft: #ebf3f8;
+  --primary-foreground: #ffffff;
+
+  --secondary: #efefeD;
+  --secondary-foreground: #334155;
+
+  --muted: #fbfbfa;
+  --muted-foreground: #5a687a;
+  --text-secondary: #475569;
+
+  --border: #d5d4ce;
+  --border-subtle: #e6e5e0;
+  --input: #7a8899;
+  --ring: #1d5fa7;
+
+  /* Capa 2: Estados Semánticos Operativos (siempre píldora + ícono + texto) */
+  --status-success-text: #065f46;
+  --status-success-bg: #ecfdf5;
+  --status-success-border: #a7f3d0;
+
+  --status-warning-text: #92400e;
+  --status-warning-bg: #fffbeb;
+  --status-warning-border: #fde68a;
+
+  --status-danger-text: #991b1b;
+  --status-danger-bg: #fef2f2;
+  --status-danger-border: #fecaca;
+
+  --status-info-text: #1e40af;
+  --status-info-bg: #eff6ff;
+  --status-info-border: #bfdbfe;
+
+  --status-neutral-text: #334155;
+  --status-neutral-bg: #f1f5f9;
+  --status-neutral-border: #cbd5e1;
+
+  --destructive: #991b1b;
+  --destructive-foreground: #ffffff;
+  --radius: 0.5rem;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --font-sans: var(--font-inter), system-ui, -apple-system, sans-serif;
+  --font-heading: var(--font-plus-jakarta), var(--font-inter), system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, monospace;
+}
+
+html {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+  overscroll-behavior: none;
+}
+
+body {
+  background-color: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+h1,
+h2,
+h3,
+.font-heading {
+  font-family: var(--font-heading);
+}
+
+/* Disciplina tipográfica tabular selectiva (solo datos numéricos operativos/financieros) */
+.cge-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Capa 3: Chip rectangular de marca de cilindro (morfología distinta a píldora de estado) */
+.cge-cylinder-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  border-radius: 6px;
+  background-color: #ffffff;
+  border: 1px solid var(--border);
+  color: var(--foreground);
+  font-weight: 600;
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
+  padding: 0.25rem 0.625rem 0.25rem 0.5rem;
+}
+
+button,
+a,
+[role="button"] {
+  touch-action: manipulation;
+}
+
+@media (pointer: coarse) {
+  input,
+  textarea,
+  select {
+    font-size: 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
