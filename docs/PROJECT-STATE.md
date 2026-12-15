@@ -9,12 +9,12 @@
 
 ## 1. Resumen ejecutivo del estado actual
 
-- **Fase activa:** **Líneas base `GATE-01`, `GATE-02`, `GATE-03`, `GATE-04A` y `GATE-04B` aprobadas (`APPROVED`, `2026-12-15` — 21/21 pantallas MVP aprobadas)**. **`GATE-04C` en ejecución (`04C.1`: Git, monorepo `pnpm`, Docker PostgreSQL 16, Prisma 40 tablas y seed Sutiaba)**.
-- **Siguiente paso habilitado:** Completar **`GATE-04C.1`** (BD verificada) y continuar con **`GATE-04C.2`** (esqueleto NestJS/Next.js, tokens CSS y suite base de pruebas) antes de someter **`GATE-04`** global a aprobación formal.
+- **Fase activa:** **Líneas base `GATE-01`, `GATE-02`, `GATE-03`, `GATE-04A` y `GATE-04B` aprobadas (`APPROVED`, `2026-12-15` — 21/21 pantallas MVP aprobadas)**. **`GATE-04C` en progreso (`04C.1` completado y verificado; `04C.2` pendiente)**.
+- **Siguiente paso habilitado:** Ejecutar **`GATE-04C.2`** — inicializar el esqueleto ejecutable de **`apps/api` (NestJS)** y **`apps/web` (Next.js + Tailwind + tokens `DESIGN.md` + `shadcn/ui`)**, healthcheck `/health` y suite base de pruebas (RBAC / aislamiento) antes de cerrar **`GATE-04C`** y **`GATE-04`** global.
 - **Organización / Establecimiento objetivo del MVP:** Centro Gas Express — Establecimiento **Centro Gas Express Sutiaba** (`CONFIRMED`), bajo arquitectura de aislamiento total por establecimiento (`DEC-006`).
-- **Stack tecnológico aprobado (`PROP-001`):** Next.js + React + TypeScript (frontend), NestJS + TypeScript (backend), PostgreSQL, Prisma y Docker en monolito modular con frontend y backend separados (`CONFIRMED / APPROVED`).
-- **Estado del código fuente e infraestructura:** **No iniciado** (0 archivos de código fuente, sin esquemas Prisma, sin migraciones, sin dependencias instaladas, sin integraciones externas, sin repositorio Git inicializado ni commits/pushes).
-- **Estado de aprobaciones (Gates):** **`GATE-01: APPROVED`**, **`GATE-02: APPROVED`**, **`GATE-03: APPROVED`**, **`GATE-04A: APPROVED`** y **`GATE-04B: APPROVED`** (`2026-12-15`). **`GATE-04C` se encuentra `IN_PROGRESS` (`04C.1`)**, y **`GATE-04` global más `GATE-05` a `GATE-07` permanecen estrictamente en `PENDING`** (ver [`GATES-REGISTRY.md`](./GATES-REGISTRY.md)).
+- **Stack tecnológico aprobado (`PROP-001`):** Next.js + React + TypeScript (frontend), NestJS + TypeScript (backend), PostgreSQL (`16.15` Docker local), Prisma (`6.19.3`) y Docker en monolito modular con frontend y backend separados (`CONFIRMED / APPROVED`).
+- **Estado del código fuente e infraestructura:** **Fundación de datos e infraestructura local iniciada (`GATE-04C.1`)** — Git inicializado en `main`, monorepo `pnpm 12.23.0`, `docker-compose.yml` (`postgres:16-alpine` en puerto `5432`), `apps/api/prisma/schema.prisma` (40 tablas), migración inicial `20261215230806_init_cge_mvp`, seed idempotente Sutiaba y verificación `verify-db.ts` (`7/7 PASS`). Módulos NestJS y páginas Next.js aún no iniciados (`GATE-04C.2`).
+- **Estado de aprobaciones (Gates):** **`GATE-01: APPROVED`**, **`GATE-02: APPROVED`**, **`GATE-03: APPROVED`**, **`GATE-04A: APPROVED`** y **`GATE-04B: APPROVED`** (`2026-12-15`). **`GATE-04C` se encuentra `IN_PROGRESS` (`04C.1` completado; `04C.2` pendiente)**, y **`GATE-04` global más `GATE-05` a `GATE-07` permanecen estrictamente en `PENDING`** (ver [`GATES-REGISTRY.md`](./GATES-REGISTRY.md)).
 
 ---
 
@@ -40,7 +40,11 @@
 7. **Cierre formal de `GATE-04A` (`APPROVED`, `2026-12-15`) y reconciliación `04A → 04B → 04C`:**
    - **Reconciliación `VIS-03` y endurecimiento Anti-Slop (`VIS-01` `APPROVED`):** preservada `SCR-13` intacta para `GATE-04B` y desdoblada `SCR-14` en `SCR-14A` (Caja Multimoneda) y `SCR-14B` (Cierre Físico) en [`SCREEN-INVENTORY.md`](./ux-ui/SCREEN-INVENTORY.md) (`v1.1.0`); actualizado [`DESIGN.md`](./ux-ui/DESIGN.md) (`v1.0.0`), `.agents/rules/design-system.md` y el asset Stitch `assets/14343417912831368013` con canvas `#F7F7F5`, contrastes WCAG 2.2 AA calibrados (`#5A687A` / `#7A8899`) y las 5 Reglas Anti-Slop.
    - **10 pantallas críticas aprobadas visualmente (`GATE-04A: APPROVED`):** `SCR-01`, `03`, `04`, `05`, `14A`, `14B`, `15`, `18`, `19`, `20` en `projects/5396965918396459445` validadas `OK` por el Responsable del proyecto (0 hallazgos bloqueantes/importantes; `screenId` congelados en [`STITCH-DELIVERABLES.md`](./ux-ui/STITCH-DELIVERABLES.md)).
-   - **División oficial de `GATE-04`:** `GATE-04A` (`APPROVED`, 10 pantallas críticas) → `GATE-04B` (`PENDING`, 11 pantallas restantes en Stitch) → `GATE-04C` (`PENDING`, fundación técnica: Git + monorepo + Docker + Prisma), sin renumerar `GATE-05`..`07`.
+   - **División oficial de `GATE-04`:** `GATE-04A` (`APPROVED`, 10 pantallas críticas) → `GATE-04B` (`APPROVED`, 11 pantallas restantes; **21/21 pantallas aprobadas**) → `GATE-04C` (`IN_PROGRESS`, fundación técnica), sin renumerar `GATE-05`..`07`.
+8. **Avance técnico de `GATE-04C` — `GATE-04C.1` completado (`2026-12-15`):**
+   - Git inicializado en `main` con Commit #1 de línea base documental; monorepo `pnpm` (`pnpm-workspace.yaml`, `package.json`, `.env.example`, `apps/api`, `apps/web`).
+   - `docker-compose.yml` con `postgres:16-alpine` (`PostgreSQL 16.15`, `healthy` en puerto `5432`, volumen `cge_postgres_data`).
+   - `apps/api/prisma/schema.prisma` (`Prisma 6.19.3`, **40 tablas exactas** 1:1 con [`DATABASE-DESIGN.md`](./architecture/DATABASE-DESIGN.md)), migración `20261215230806_init_cge_mvp` (`pg_trgm`, `unaccent`, restricciones `CHECK`, índice GIN trigramas y 5 índices únicos parciales), `seed.ts` idempotente (verificado 2×) y `verify-db.ts` (`7/7 PASS`, incluyendo rechazo físico `PG 23503` por aislamiento entre sedes y `PG 23514` por negativos).
 
 ---
 
@@ -54,7 +58,7 @@
 | **Arquitectura, BD, RBAC y Contratos API (`GATE-03`)** | `APPROVED` | Línea base cerrada (`v0.4.0`): `SYSTEM-ARCHITECTURE.md`, `DATABASE-DESIGN.md`, `RBAC-MATRIX.md` (`DEC-012`, 0 `PENDING`), `API-CONTRACTS.md` (76 endpoints) y `SCREEN-INVENTORY.md` (20 pantallas `SCR-01..20`). |
 | **Diseño UX/UI Crítico (`GATE-04A`)** | `APPROVED` | Sistema de diseño `DESIGN.md` (`v1.0.0`, `VIS-01` `APPROVED`) + 10 pantallas críticas (`SCR-01`, `03`, `04`, `05`, `14A`, `14B`, `15`, `18`, `19`, `20`) validadas visualmente `OK` en Stitch `5396965918396459445`. |
 | **Diseño UX/UI Complementario (`GATE-04B`)** | `APPROVED` | 11 pantallas (`SCR-02`, `SCR-06`..`SCR-13`, `SCR-16`, `SCR-17`) validadas visualmente `OK` en Stitch `5396965918396459445`. Cobertura UX/UI cerrada: **21/21 pantallas aprobadas**. |
-| **Fundación Técnica (`GATE-04C`)** | `IN_PROGRESS` *(04C.1 ejecutándose)* | `04C.1`: Git inicial, monorepo `pnpm`, Docker PostgreSQL 16 local, `prisma/schema.prisma` (40 tablas + seed Sutiaba) y verificación de BD. `04C.2`: esqueleto NestJS/Next.js + suite base. |
+| **Fundación Técnica (`GATE-04C`)** | `IN_PROGRESS` *(04C.1 completado; 04C.2 pendiente)* | **`04C.1` completado:** Git `main`, monorepo `pnpm`, Docker `postgres:16-alpine` (`5432`), Prisma `6.19.3` (40 tablas + migración + seed Sutiaba idempotente + `verify-db.ts` `7/7 PASS`). **Pendiente `04C.2`:** esqueleto NestJS/Next.js, tokens CSS y suite base de pruebas. |
 | **Impresión Operativa de Ubicaciones (`GATE-06`)** | `PENDING` *(Segunda Fase)* | `OQ-009` y `OQ-010` diferidas sin bloquear MVP. |
 | **Pagos Electrónicos en Línea (`GATE-07`)** | `PENDING` *(Segunda Fase)* | `PROP-003` aprobada como principio futuro; `OQ-011`..`015` diferidas y sin proveedor seleccionado. |
 
@@ -62,5 +66,5 @@
 
 ## 4. Siguiente paso habilitado
 
-1. Revisar visualmente en Google Stitch (`projects/5396965918396459445`) las **11 pantallas de `GATE-04B`** listadas en [`docs/ux-ui/STITCH-DELIVERABLES.md`](./ux-ui/STITCH-DELIVERABLES.md) (cobertura total 21/21 pantallas del MVP).
-2. Tras recibir visto bueno visual (o ajustes puntuales), cerrar **`GATE-04B`** y abrir **`GATE-04C`** (Git inicial, monorepo `apps/api` + `apps/web`, `docker-compose.yml` PostgreSQL local, `prisma/schema.prisma` 40 tablas + seed Sutiaba y suite base de pruebas).
+1. Ejecutar **`GATE-04C.2`**: inicializar el esqueleto base de **`apps/api` (NestJS)** con `PrismaService`, `/health` y arquitectura modular, más **`apps/web` (Next.js App Router + Tailwind + tokens `DESIGN.md` + `shadcn/ui`)** y la suite base de pruebas (`Jest` / RBAC / aislamiento).
+2. Tras verificar compilación, pruebas y criterios de salida, cerrar formalmente **`GATE-04C`** y **`GATE-04`** global para iniciar la **Ola 1 del MVP** (`iam`, `organization-settings` y `catalog`).

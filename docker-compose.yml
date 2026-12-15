@@ -1,0 +1,44 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: cge-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-cge_dev}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cge_dev_local_2026}
+      POSTGRES_DB: ${POSTGRES_DB:-cge_sutiaba_dev}
+      TZ: UTC
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - cge_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-cge_dev} -d ${POSTGRES_DB:-cge_sutiaba_dev}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  # ----------------------------------------------------------------------------
+  # Servicios preparados para GATE-04C.2 / despliegue productivo en VPS:
+  # ----------------------------------------------------------------------------
+  # api:
+  #   build:
+  #     context: .
+  #     dockerfile: apps/api/Dockerfile
+  #   container_name: cge-api
+  #   depends_on:
+  #     postgres:
+  #       condition: service_healthy
+  #
+  # web:
+  #   build:
+  #     context: .
+  #     dockerfile: apps/web/Dockerfile
+  #   container_name: cge-web
+  #   depends_on:
+  #     - api
+
+volumes:
+  cge_postgres_data:
+    name: cge_postgres_data

@@ -1,0 +1,225 @@
+import 'dotenv/config';
+import { PrismaClient } from '@prisma/client';
+
+const prisma = new PrismaClient();
+
+interface CheckResult {
+  name: string;
+  status: 'PASS' | 'FAIL';
+  detail: string;
+}
+
+async function main() {
+  const results: CheckResult[] = [];
+
+  // 1. Exact count of 40 tables in public schema (excluding _prisma_migrations)
+  const tables = await prisma.$queryRaw<Array<{ table_name: string }>>`
+    SELECT table_name
+    FROM information_schema.tables
+    WHERE table_schema = 'public'
+      AND table_type = 'BASE TABLE'
+      AND table_name <> '_prisma_migrations'
+    ORDER BY table_name;
+  `;
+  const tableNames = tables.map((t) => t.table_name);
+  results.push({
+    name: 'Conteo exacto de 40 tablas MVP en public',
+    status: tableNames.length === 40 ? 'PASS' : 'FAIL',
+    detail: `Encontradas ${tableNames.length} tablas (esperadas: 40)`,
+  });
+
+  // Verify zero Supabase auth tables and zero commercial credit / ACH tables
+  const supabaseSchemas = await prisma.$queryRaw<Array<{ table_schema: string; table_name: string }>>`
+    SELECT table_schema, table_name
+    FROM information_schema.tables
+    WHERE (table_schema = 'auth' AND table_name = 'users')
+       OR (table_schema = 'public' AND table_name ~* '(credit|receivable|fiado|ach_|gateway_webhook)');
+  `;
+  results.push({
+    name: 'Ausencia de tablas de Supabase (auth.users) y exclusiones MVP (crédito/ACH)',
+    status: supabaseSchemas.length === 0 ? 'PASS' : 'FAIL',
+    detail: supabaseSchemas.length === 0 ? '0 tablas ajenas o excluidas' : JSON.stringify(supabaseSchemas),
+  });
+
+  // 2. Extensions pg_trgm & unaccent installed and operational
+  const exts = await prisma.$queryRaw<Array<{ extname: string }>>`
+    SELECT extname FROM pg_extension WHERE extname IN ('pg_trgm', 'unaccent') ORDER BY extname;
+  `;
+  const sim = await prisma.$queryRaw<Array<{ sim: number; clean: string }>>`
+    SELECT similarity('1 cuadra al oeste', '1 cuadra oeste')::float8 AS sim,
+           unaccent('Sutiabá León') AS clean;
+  `;
+  const extsOk =
+    exts.length === 2 &&
+    sim.length === 1 &&
+    sim[0].sim > 0.5 &&
+    sim[0].clean === 'Sutiaba Leon';
+  results.push({
+    name: 'Extensiones pg_trgm y unaccent operativas',
+    status: extsOk ? 'PASS' : 'FAIL',
+    detail: `Extensiones: [${exts.map((e) => e.extname).join(', ')}], similarity=${sim[0]?.sim?.toFixed(4)}, unaccent='${sim[0]?.clean}'`,
+  });
+
+  // Verify GIN trigram index & partial unique indexes
+  const specialIndexes = await prisma.$queryRaw<Array<{ indexname: string }>>`
+    SELECT indexname FROM pg_indexes
+    WHERE schemaname = 'public'
+      AND indexname IN (
+        'idx_locations_search_text_canonical_trgm',
+        'uq_cash_sessions_one_open_per_register',
+        'uq_commission_rules_active_per_establishment',
+        'uq_exchange_rates_active_per_establishment',
+        'uq_product_prices_active_per_mode',
+        'uq_customer_locations_primary_per_customer'
+      )
+    ORDER BY indexname;
+  `;
+  results.push({
+    name: 'Índices GIN trigramas e índices únicos parciales nativos',
+    status: specialIndexes.length === 6 ? 'PASS' : 'FAIL',
+    detail: `Presentes ${specialIndexes.length}/6: ${specialIndexes.map((i) => i.indexname).join(', ')}`,
+  });
+
+  // 3. Negative Test: Cross-establishment isolation via composite FK (DEC-006)
+  const sutiaba = await prisma.establishment.findUniqueOrThrow({ where: { code: 'CGE-SUTIABA' } });
+  const admin = await prisma.user.findUniqueOrThrow({ where: { username: 'admin.sutiaba' } });
+  const productA = await prisma.product.findFirstOrThrow({ where: { establishmentId: sutiaba.id } });
+
+  let isolationRejected = false;
+  let isolationMsg = '';
+  try {
+    await prisma.$transaction(async (tx) => {
+      const estB = await tx.establishment.create({
+        data: {
+          organizationId: sutiaba.organizationId,
+          code: 'CGE-TEST-ISOLATION-B',
+          name: 'Sucursal Temporal B',
+          slug: 'test-isolation-b',
+        },
+      });
+      // Attempt to insert an inventory_balance in Establishment B referencing productA from Establishment A (Sutiaba)
+      try {
+        await tx.$executeRaw`
+          INSERT INTO inventory_balances (establishment_id, product_id, stock_condition, quantity, updated_at)
+          VALUES (${estB.id}::uuid, ${productA.id}::uuid, 'FULL'::"StockCondition", 5, NOW());
+        `;
+        isolationMsg = 'ERROR: PostgreSQL permitió referencia cruzada entre sedes';
+      } catch (fkErr: unknown) {
+        const msg = fkErr instanceof Error ? fkErr.message : String(fkErr);
+        if (msg.includes('23503') || msg.toLowerCase().includes('foreign key')) {
+          isolationRejected = true;
+          isolationMsg = 'Rechazado físicamente por llave foránea compuesta (PG 23503)';
+        } else {
+          isolationMsg = `Error inesperado: ${msg}`;
+        }
+      }
+      // Force rollback so zero temporary data remains
+      throw new Error('__INTENTIONAL_ROLLBACK__');
+    });
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (!msg.includes('__INTENTIONAL_ROLLBACK__')) {
+      isolationMsg = `Error de transacción: ${msg}`;
+    }
+  }
+  results.push({
+    name: 'Prueba negativa aislamiento multi-establecimiento (FK compuesta DEC-006)',
+    status: isolationRejected ? 'PASS' : 'FAIL',
+    detail: isolationMsg,
+  });
+
+  // 4. Negative Test: CHECK (>= 0) constraints (RNF-DAT-05)
+  let checkPriceRejected = false;
+  let checkQtyRejected = false;
+  try {
+    await prisma.$transaction(async (tx) => {
+      try {
+        await tx.$executeRaw`
+          INSERT INTO product_prices (establishment_id, product_id, sale_mode, unit_price_nio, created_by_user_id)
+          VALUES (${sutiaba.id}::uuid, ${productA.id}::uuid, 'STANDARD'::"SaleMode", -10.00, ${admin.id}::uuid);
+        `;
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.includes('23514') || msg.toLowerCase().includes('check constraint')) {
+          checkPriceRejected = true;
+        }
+      }
+      throw new Error('__INTENTIONAL_ROLLBACK__');
+    });
+  } catch {
+    // Expected rollback
+  }
+
+  try {
+    await prisma.$transaction(async (tx) => {
+      try {
+        await tx.$executeRaw`
+          INSERT INTO inventory_balances (establishment_id, product_id, stock_condition, quantity, updated_at)
+          VALUES (${sutiaba.id}::uuid, ${productA.id}::uuid, 'FULL'::"StockCondition", -1, NOW());
+        `;
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.includes('23514') || msg.toLowerCase().includes('check constraint')) {
+          checkQtyRejected = true;
+        }
+      }
+      throw new Error('__INTENTIONAL_ROLLBACK__');
+    });
+  } catch {
+    // Expected rollback
+  }
+  results.push({
+    name: 'Prueba negativa CHECK (>= 0) en precios y existencias (RNF-DAT-05)',
+    status: checkPriceRejected && checkQtyRejected ? 'PASS' : 'FAIL',
+    detail: `Precio negativo rechazado=${checkPriceRejected} (PG 23514), Cantidad negativa rechazada=${checkQtyRejected} (PG 23514)`,
+  });
+
+  // 5. Verify Sutiaba seed integrity & counts
+  const [userCount, driverCount, brandCount, productCount, neighborhoodCount, registerCount, activeRule, activeRate] =
+    await Promise.all([
+      prisma.user.count(),
+      prisma.driver.count({ where: { establishmentId: sutiaba.id } }),
+      prisma.brand.count({ where: { establishmentId: sutiaba.id } }),
+      prisma.product.count({ where: { establishmentId: sutiaba.id } }),
+      prisma.neighborhood.count({ where: { establishmentId: sutiaba.id } }),
+      prisma.cashRegister.count({ where: { establishmentId: sutiaba.id } }),
+      prisma.commissionRule.findFirst({ where: { establishmentId: sutiaba.id, effectiveTo: null } }),
+      prisma.exchangeRate.findFirst({ where: { establishmentId: sutiaba.id, effectiveTo: null } }),
+    ]);
+
+  const seedOk =
+    userCount === 3 &&
+    driverCount === 1 &&
+    brandCount === 5 &&
+    productCount === 7 &&
+    neighborhoodCount === 5 &&
+    registerCount === 1 &&
+    activeRule?.rate.toFixed(4) === '0.1000' &&
+    activeRate?.rate.toFixed(4) === '36.6200';
+
+  results.push({
+    name: 'Integridad del seed idempotente de Centro Gas Express Sutiaba',
+    status: seedOk ? 'PASS' : 'FAIL',
+    detail: `users=${userCount}, drivers=${driverCount}, brands=${brandCount}, products=${productCount}, neighborhoods=${neighborhoodCount}, cashRegisters=${registerCount}, commissionRate=${activeRule?.rate.toFixed(4)}, exchangeRate=${activeRate?.rate.toFixed(4)}`,
+  });
+
+  // Print clean report
+  console.log('\n=== VERIFICACIÓN DE BASE DE DATOS CGE (GATE-04C.1) ===');
+  let failed = 0;
+  for (const r of results) {
+    console.log(`[${r.status}] ${r.name} -> ${r.detail}`);
+    if (r.status === 'FAIL') failed++;
+  }
+  if (failed > 0) {
+    process.exitCode = 1;
+  }
+}
+
+main()
+  .catch((err) => {
+    console.error('Error fatal en verify-db:', err);
+    process.exit(1);
+  })
+  .finally(async () => {
+    await prisma.$disconnect();
+  });

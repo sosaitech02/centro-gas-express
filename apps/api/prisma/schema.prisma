@@ -1,0 +1,1150 @@
+// =============================================================================
+// Centro Gas Express (CGE) — Esquema Prisma MVP (40 Tablas Normalizadas)
+// Fuente de verdad: docs/architecture/DATABASE-DESIGN.md (v1.0.0 — GATE-03)
+// Portabilidad: PostgreSQL 16 estándar (Docker local / Supabase Postgres / VPS)
+// =============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// =============================================================================
+// ENUMS DEL DOMINIO MVP
+// =============================================================================
+
+enum UserRole {
+  GENERAL_ADMIN
+  ACCOUNTING
+  DRIVER
+}
+
+enum PhoneType {
+  MOBILE
+  LANDLINE
+}
+
+enum LocationStatus {
+  ACTIVE
+  INACTIVE
+  MERGED
+}
+
+enum SaleMode {
+  EXCHANGE
+  FULL_SALE
+  STANDARD
+}
+
+enum OrderSourceChannel {
+  PHONE
+  COUNTER
+  OTHER
+}
+
+enum OrderStatus {
+  PENDING_APPROVAL
+  APPROVED
+  ASSIGNED
+  IN_TRANSIT
+  DELIVERED
+  FAILED
+  CANCELLED
+}
+
+enum PurchaseStatus {
+  DRAFT
+  CONFIRMED
+  VOIDED
+}
+
+enum StockCondition {
+  FULL
+  EMPTY
+  DAMAGED_LEAK
+  STANDARD
+}
+
+enum InventoryMovementType {
+  PURCHASE_IN
+  SUPPLIER_EMPTY_OUT
+  DISPATCH_OUT
+  DRIVER_RETURN_IN
+  COUNTER_SALE_OUT
+  COUNTER_EMPTY_IN
+  DAMAGED_REPLACEMENT_OUT
+  DAMAGED_RECEIVE_IN
+  AUTHORIZED_ADJUSTMENT
+}
+
+enum DriverCustodyMovementType {
+  LOADED_FROM_STORE
+  DELIVERED_TO_CUSTOMER
+  EMPTY_COLLECTED
+  DAMAGED_COLLECTED
+  RETURNED_TO_STORE
+}
+
+enum DeliveryType {
+  STANDARD_ORDER
+  DAMAGED_REPLACEMENT
+}
+
+enum DeliveryStatus {
+  ASSIGNED
+  IN_TRANSIT
+  DELIVERED
+  FAILED
+  CANCELLED
+}
+
+enum ParticipantRole {
+  PRINCIPAL
+  SUPPORT
+  SUBSTITUTE
+}
+
+enum CommissionEntryStatus {
+  ACCRUED
+  PENDING
+  SETTLED
+  ADJUSTED
+  VOIDED
+}
+
+enum CommissionSettlementStatus {
+  DRAFT
+  SETTLED
+  VOIDED
+}
+
+enum CashSessionStatus {
+  OPEN
+  CLOSED
+}
+
+enum PaymentMethod {
+  CASH_NIO
+  CASH_USD
+  DEBIT_POS_NIO
+  DEBIT_POS_USD
+}
+
+enum Currency {
+  NIO
+  USD
+}
+
+enum PaymentStatus {
+  RECORDED
+  VOIDED
+}
+
+enum CashMovementType {
+  PAYMENT_IN
+  DRIVER_SETTLEMENT_IN
+  COMMISSION_PAYOUT_OUT
+  EXPENSE_OUT
+  AUTHORIZED_ADJUSTMENT
+}
+
+enum CashDirection {
+  IN
+  OUT
+}
+
+// =============================================================================
+// 4.1 ORGANIZACIÓN Y CONFIGURACIONES VERSIONADAS (5 TABLAS)
+// =============================================================================
+
+model Organization {
+  id             String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name           String          @db.VarChar(160)
+  legalName      String?         @map("legal_name") @db.VarChar(200)
+  isActive       Boolean         @default(true) @map("is_active")
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  establishments Establishment[]
+
+  @@map("organizations")
+}
+
+model Establishment {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  code           String    @unique @db.VarChar(40)
+  name           String    @db.VarChar(160)
+  slug           String    @unique @db.VarChar(80)
+  logoAssetPath  String?   @map("logo_asset_path") @db.VarChar(255)
+  isActive       Boolean   @default(true) @map("is_active")
+  deactivatedAt  DateTime? @map("deactivated_at") @db.Timestamptz(3)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization          Organization            @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  settings              EstablishmentSetting?
+  commissionRules       CommissionRule[]
+  exchangeRates         ExchangeRate[]
+  userEstablishments    UserEstablishment[]
+  auditLogs             AuditLog[]
+  customers             Customer[]
+  customerPhones        CustomerPhone[]
+  neighborhoods         Neighborhood[]
+  locations             Location[]
+  customerLocations     CustomerLocation[]
+  productCategories     ProductCategory[]
+  brands                Brand[]
+  productSizes          ProductSize[]
+  products              Product[]
+  productPrices         ProductPrice[]
+  orders                Order[]
+  orderItems            OrderItem[]
+  orderStatusHistory    OrderStatusHistory[]
+  suppliers             Supplier[]
+  purchases             Purchase[]
+  purchaseItems         PurchaseItem[]
+  inventoryBalances     InventoryBalance[]
+  inventoryMovements    InventoryMovement[]
+  driverCustodyBalances DriverCustodyBalance[]
+  driverCustodyMovements DriverCustodyMovement[]
+  drivers               Driver[]
+  deliveries            Delivery[]
+  deliveryParticipants  DeliveryParticipant[]
+  commissionEntries     CommissionEntry[]
+  commissionSettlements CommissionSettlement[]
+  commissionAdjustments CommissionAdjustment[]
+  cashRegisters         CashRegister[]
+  cashSessions          CashSession[]
+  payments              Payment[]
+  cashMovements         CashMovement[]
+  driverCashSettlements DriverCashSettlement[]
+
+  @@index([organizationId])
+  @@map("establishments")
+}
+
+model EstablishmentSetting {
+  id                         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  establishmentId            String   @unique @map("establishment_id") @db.Uuid
+  locationProbableThreshold  Decimal  @default(0.8500) @map("location_probable_threshold") @db.Decimal(5, 4)
+  locationSuggestedThreshold Decimal  @default(0.6000) @map("location_suggested_threshold") @db.Decimal(5, 4)
+  defaultCurrency            String   @default("NIO") @map("default_currency") @db.VarChar(3)
+  updatedByUserId            String   @map("updated_by_user_id") @db.Uuid
+  updatedAt                  DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  updatedByUser User          @relation("SettingsUpdatedBy", fields: [updatedByUserId], references: [id], onDelete: Restrict)
+
+  @@map("establishment_settings")
+}
+
+model CommissionRule {
+  id                      String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  establishmentId         String    @map("establishment_id") @db.Uuid
+  rate                    Decimal   @default(0.1000) @db.Decimal(10, 4)
+  splitPolicy             String    @default("EQUAL_50_50") @map("split_policy") @db.VarChar(30)
+  defaultTwoDriverWeights Json      @default("{\"PRINCIPAL\":0.5,\"SUPPORT\":0.5}") @map("default_two_driver_weights")
+  effectiveFrom           DateTime  @default(now()) @map("effective_from") @db.Timestamptz(3)
+  effectiveTo             DateTime? @map("effective_to") @db.Timestamptz(3)
+  createdByUserId         String    @map("created_by_user_id") @db.Uuid
+  createdAt               DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  establishment     Establishment     @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  createdByUser     User              @relation("CommissionRuleCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  commissionEntries CommissionEntry[]
+
+  @@unique([establishmentId, id])
+  @@index([establishmentId, effectiveFrom(sort: Desc)])
+  @@map("commission_rules")
+}
+
+model ExchangeRate {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  establishmentId String    @map("establishment_id") @db.Uuid
+  fromCurrency    String    @default("USD") @map("from_currency") @db.VarChar(3)
+  toCurrency      String    @default("NIO") @map("to_currency") @db.VarChar(3)
+  rate            Decimal   @db.Decimal(10, 4)
+  effectiveFrom   DateTime  @default(now()) @map("effective_from") @db.Timestamptz(3)
+  effectiveTo     DateTime? @map("effective_to") @db.Timestamptz(3)
+  createdByUserId String    @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  createdByUser User          @relation("ExchangeRateCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  payments      Payment[]
+
+  @@unique([establishmentId, id])
+  @@index([establishmentId, effectiveFrom(sort: Desc)])
+  @@map("exchange_rates")
+}
+
+// =============================================================================
+// 4.2 USUARIOS, ROLES, SESIONES Y AUDITORÍA (4 TABLAS)
+// =============================================================================
+
+model User {
+  id                 String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  username           String    @unique @db.VarChar(60)
+  email              String?   @unique @db.VarChar(160)
+  fullName           String    @map("full_name") @db.VarChar(160)
+  passwordHash       String    @map("password_hash") @db.VarChar(255)
+  role               UserRole
+  isActive           Boolean   @default(true) @map("is_active")
+  mustChangePassword Boolean   @default(true) @map("must_change_password")
+  deactivatedAt      DateTime? @map("deactivated_at") @db.Timestamptz(3)
+  createdByUserId    String?   @map("created_by_user_id") @db.Uuid
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  createdByUser         User?                   @relation("UserCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  createdUsers          User[]                  @relation("UserCreatedBy")
+  userEstablishments    UserEstablishment[]
+  refreshTokens         RefreshToken[]
+  auditLogs             AuditLog[]
+  driverProfile         Driver?
+  updatedSettings       EstablishmentSetting[]  @relation("SettingsUpdatedBy")
+  createdCommissionRules CommissionRule[]       @relation("CommissionRuleCreatedBy")
+  createdExchangeRates  ExchangeRate[]          @relation("ExchangeRateCreatedBy")
+  createdCustomers      Customer[]              @relation("CustomerCreatedBy")
+  mergedLocations       Location[]              @relation("LocationMergedBy")
+  createdProductPrices  ProductPrice[]          @relation("ProductPriceCreatedBy")
+  createdOrders         Order[]                 @relation("OrderCreatedBy")
+  approvedOrders        Order[]                 @relation("OrderApprovedBy")
+  orderStatusChanges    OrderStatusHistory[]    @relation("OrderStatusChangedBy")
+  createdPurchases      Purchase[]              @relation("PurchaseCreatedBy")
+  confirmedPurchases    Purchase[]              @relation("PurchaseConfirmedBy")
+  inventoryMovements    InventoryMovement[]     @relation("InventoryMovementCreatedBy")
+  custodyMovements      DriverCustodyMovement[] @relation("CustodyMovementCreatedBy")
+  createdDeliveries     Delivery[]              @relation("DeliveryCreatedBy")
+  preparedSettlements   CommissionSettlement[]  @relation("SettlementPreparedBy")
+  settledSettlements    CommissionSettlement[]  @relation("SettlementSettledBy")
+  approvedAdjustments   CommissionAdjustment[]  @relation("AdjustmentApprovedBy")
+  openedCashSessions    CashSession[]           @relation("CashSessionOpenedBy")
+  closedCashSessions    CashSession[]           @relation("CashSessionClosedBy")
+  recordedPayments      Payment[]               @relation("PaymentRecordedBy")
+  createdCashMovements  CashMovement[]          @relation("CashMovementCreatedBy")
+  driverCashSettlements DriverCashSettlement[]  @relation("DriverCashSettledBy")
+
+  @@map("users")
+}
+
+model UserEstablishment {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId          String   @map("user_id") @db.Uuid
+  establishmentId String   @map("establishment_id") @db.Uuid
+  isDefault       Boolean  @default(false) @map("is_default")
+  isActive        Boolean  @default(true) @map("is_active")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user          User          @relation(fields: [userId], references: [id], onDelete: Restrict)
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+
+  @@unique([userId, establishmentId])
+  @@index([establishmentId, isActive])
+  @@map("user_establishments")
+}
+
+model RefreshToken {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId           String    @map("user_id") @db.Uuid
+  tokenHash        String    @unique @map("token_hash") @db.VarChar(128)
+  expiresAt        DateTime  @map("expires_at") @db.Timestamptz(3)
+  revokedAt        DateTime? @map("revoked_at") @db.Timestamptz(3)
+  revocationReason String?   @map("revocation_reason") @db.VarChar(50)
+  ipAddress        String?   @map("ip_address") @db.VarChar(64)
+  userAgent        String?   @map("user_agent") @db.VarChar(255)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([userId, revokedAt])
+  @@map("refresh_tokens")
+}
+
+model AuditLog {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  establishmentId String?  @map("establishment_id") @db.Uuid
+  actorUserId     String?  @map("actor_user_id") @db.Uuid
+  actorRole       String   @map("actor_role") @db.VarChar(30)
+  module          String   @db.VarChar(40)
+  entityType      String   @map("entity_type") @db.VarChar(50)
+  entityId        String?  @map("entity_id") @db.Uuid
+  action          String   @db.VarChar(60)
+  beforeData      Json?    @map("before_data")
+  afterData       Json?    @map("after_data")
+  metadata        Json?
+  requestId       String   @map("request_id") @db.VarChar(64)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  establishment Establishment? @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  actorUser     User?          @relation(fields: [actorUserId], references: [id], onDelete: Restrict)
+
+  @@index([establishmentId, createdAt(sort: Desc)])
+  @@index([entityType, entityId, createdAt(sort: Desc)])
+  @@map("audit_logs")
+}
+
+// =============================================================================
+// 4.3 CLIENTES Y UBICACIONES (5 TABLAS — PROP-OQ-006)
+// =============================================================================
+
+model Customer {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  establishmentId String    @map("establishment_id") @db.Uuid
+  customerCode    String    @map("customer_code") @db.VarChar(40)
+  fullName        String    @map("full_name") @db.VarChar(160)
+  notes           String?   @db.Text
+  isActive        Boolean   @default(true) @map("is_active")
+  deactivatedAt   DateTime? @map("deactivated_at") @db.Timestamptz(3)
+  createdByUserId String    @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  establishment     Establishment      @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  createdByUser     User               @relation("CustomerCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  phones            CustomerPhone[]
+  customerLocations CustomerLocation[]
+  orders            Order[]
+
+  @@unique([establishmentId, id])
+  @@unique([establishmentId, customerCode])
+  @@index([establishmentId, isActive])
+  @@map("customers")
+}
+
+model CustomerPhone {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  establishmentId String    @map("establishment_id") @db.Uuid
+  customerId      String    @map("customer_id") @db.Uuid
+  rawPhone        String    @map("raw_phone") @db.VarChar(30)
+  normalizedPhone String    @map("normalized_phone") @db.VarChar(8)
+  phoneType       PhoneType @default(MOBILE) @map("phone_type")
+  isPrimary       Boolean   @default(false) @map("is_primary")
+  isActive        Boolean   @default(true) @map("is_active")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  customer      Customer      @relation(fields: [establishmentId, customerId], references: [establishmentId, id], onDelete: Restrict)
+
+  @@unique([establishmentId, customerId, normalizedPhone])
+  @@index([establishmentId, normalizedPhone])
+  @@map("customer_phones")
+}
+
+model Neighborhood {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  establishmentId String   @map("establishment_id") @db.Uuid
+  name            String   @db.VarChar(120)
+  normalizedName  String   @map("normalized_name") @db.VarChar(120)
+  municipality    String   @default("León") @db.VarChar(80)
+  aliases         String[] @default([])
+  isActive        Boolean  @default(true) @map("is_active")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  locations     Location[]
+
+  @@unique([establishmentId, id])
+  @@unique([establishmentId, normalizedName])
+  @@map("neighborhoods")
+}
+
+model Location {
+  id                       String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  establishmentId          String         @map("establishment_id") @db.Uuid
+  locationCode             String         @map("location_code") @db.VarChar(40)
+  neighborhoodId           String?        @map("neighborhood_id") @db.Uuid
+  primaryAddress           String         @map("primary_address") @db.Text
+  additionalReferences     String?        @map("additional_references") @db.Text
+  normalizedPrimaryAddress String         @map("normalized_primary_address") @db.Text
+  normalizedReferences     String?        @map("normalized_references") @db.Text
+  searchTextCanonical      String         @map("search_text_canonical") @db.Text
+  latitude                 Decimal?       @db.Decimal(9, 6)
+  longitude                Decimal?       @db.Decimal(9, 6)
+  contactName              String?        @map("contact_name") @db.VarChar(120)
+  contactPhone             String?        @map("contact_phone") @db.VarChar(30)
+  contactRole              String?        @map("contact_role") @db.VarChar(60)
+  status                   LocationStatus @default(ACTIVE)
+  mergedIntoLocationId     String?        @map("merged_into_location_id") @db.Uuid
+  mergedByUserId           String?        @map("merged_by_user_id") @db.Uuid
+  mergedAt                 DateTime?      @map("merged_at") @db.Timestamptz(3)
+  createdAt                DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  establishment      Establishment      @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  neighborhood       Neighborhood?      @relation(fields: [establishmentId, neighborhoodId], references: [establishmentId, id], onDelete: Restrict)
+  mergedIntoLocation Location?          @relation("LocationMerge", fields: [establishmentId, mergedIntoLocationId], references: [establishmentId, id], onDelete: Restrict)
+  mergedFromLocations Location[]        @relation("LocationMerge")
+  mergedByUser       User?              @relation("LocationMergedBy", fields: [mergedByUserId], references: [id], onDelete: Restrict)
+  customerLocations  CustomerLocation[]
+  orders             Order[]
+
+  @@unique([establishmentId, id])
+  @@unique([establishmentId, locationCode])
+  @@index([establishmentId, neighborhoodId, status])
+  @@map("locations")
+}
+
+model CustomerLocation {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  establishmentId  String   @map("establishment_id") @db.Uuid
+  customerId       String   @map("customer_id") @db.Uuid
+  locationId       String   @map("location_id") @db.Uuid
+  roleInLocation   String   @default("TITULAR") @map("role_in_location") @db.VarChar(50)
+  operationalAlias String?  @map("operational_alias") @db.VarChar(120)
+  isPrimary        Boolean  @default(false) @map("is_primary")
+  isActive         Boolean  @default(true) @map("is_active")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  customer      Customer      @relation(fields: [establishmentId, customerId], references: [establishmentId, id], onDelete: Restrict)
+  location      Location      @relation(fields: [establishmentId, locationId], references: [establishmentId, id], onDelete: Restrict)
+
+  @@unique([establishmentId, customerId, locationId])
+  @@index([establishmentId, locationId])
+  @@map("customer_locations")
+}
+
+// =============================================================================
+// 4.4 CATÁLOGO NORMALIZADO Y PRECIOS (5 TABLAS)
+// =============================================================================
+
+model ProductCategory {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  establishmentId String   @map("establishment_id") @db.Uuid
+  name            String   @db.VarChar(120)
+  code            String   @db.VarChar(40)
+  isActive        Boolean  @default(true) @map("is_active")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  products      Product[]
+
+  @@unique([establishmentId, id])
+  @@unique([establishmentId, code])
+  @@map("product_categories")
+}
+
+model Brand {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  establishmentId  String   @map("establishment_id") @db.Uuid
+  name             String   @db.VarChar(100)
+  code             String   @db.VarChar(40)
+  defaultColorName String?  @map("default_color_name") @db.VarChar(40)
+  defaultColorHex  String?  @map("default_color_hex") @db.VarChar(7)
+  isActive         Boolean  @default(true) @map("is_active")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  products      Product[]
+  suppliers     Supplier[]
+
+  @@unique([establishmentId, id])
+  @@unique([establishmentId, code])
+  @@map("brands")
+}
+
+model ProductSize {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  establishmentId String   @map("establishment_id") @db.Uuid
+  label           String   @db.VarChar(60)
+  capacityValue   Decimal  @map("capacity_value") @db.Decimal(10, 2)
+  capacityUnit    String   @map("capacity_unit") @db.VarChar(20)
+  isActive        Boolean  @default(true) @map("is_active")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  products      Product[]
+
+  @@unique([establishmentId, id])
+  @@unique([establishmentId, label])
+  @@map("product_sizes")
+}
+
+model Product {
+  id                   String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  establishmentId      String    @map("establishment_id") @db.Uuid
+  sku                  String    @db.VarChar(60)
+  name                 String    @db.VarChar(160)
+  categoryId           String    @map("category_id") @db.Uuid
+  brandId              String?   @map("brand_id") @db.Uuid
+  sizeId               String?   @map("size_id") @db.Uuid
+  colorOverride        String?   @map("color_override") @db.VarChar(40)
+  isCommissionable     Boolean   @default(false) @map("is_commissionable")
+  tracksEmptyReturn    Boolean   @default(false) @map("tracks_empty_return")
+  consumesMotoCapacity Boolean   @default(false) @map("consumes_moto_capacity")
+  isActive             Boolean   @default(true) @map("is_active")
+  deactivatedAt        DateTime? @map("deactivated_at") @db.Timestamptz(3)
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  establishment         Establishment           @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  category              ProductCategory         @relation(fields: [establishmentId, categoryId], references: [establishmentId, id], onDelete: Restrict)
+  brand                 Brand?                  @relation(fields: [establishmentId, brandId], references: [establishmentId, id], onDelete: Restrict)
+  size                  ProductSize?            @relation(fields: [establishmentId, sizeId], references: [establishmentId, id], onDelete: Restrict)
+  prices                ProductPrice[]
+  orderItems            OrderItem[]
+  purchaseItems         PurchaseItem[]
+  inventoryBalances     InventoryBalance[]
+  inventoryMovements    InventoryMovement[]
+  driverCustodyBalances DriverCustodyBalance[]
+  driverCustodyMovements DriverCustodyMovement[]
+
+  @@unique([establishmentId, id])
+  @@unique([establishmentId, sku])
+  @@index([establishmentId, isActive, categoryId])
+  @@map("products")
+}
+
+model ProductPrice {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  establishmentId String    @map("establishment_id") @db.Uuid
+  productId       String    @map("product_id") @db.Uuid
+  saleMode        SaleMode  @map("sale_mode")
+  unitPriceNio    Decimal   @map("unit_price_nio") @db.Decimal(12, 2)
+  effectiveFrom   DateTime  @default(now()) @map("effective_from") @db.Timestamptz(3)
+  effectiveTo     DateTime? @map("effective_to") @db.Timestamptz(3)
+  createdByUserId String    @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  product       Product       @relation(fields: [establishmentId, productId], references: [establishmentId, id], onDelete: Restrict)
+  createdByUser User          @relation("ProductPriceCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
+
+  @@index([establishmentId, productId, saleMode, effectiveFrom(sort: Desc)])
+  @@map("product_prices")
+}
+
+// =============================================================================
+// 4.5 PEDIDOS, VENTAS Y ESTADOS (3 TABLAS)
+// =============================================================================
+
+model Order {
+  id                           String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  establishmentId              String             @map("establishment_id") @db.Uuid
+  orderNumber                  String             @map("order_number") @db.VarChar(40)
+  customerId                   String             @map("customer_id") @db.Uuid
+  locationId                   String             @map("location_id") @db.Uuid
+  snapshotCustomerName         String             @map("snapshot_customer_name") @db.VarChar(160)
+  snapshotPrimaryAddress       String             @map("snapshot_primary_address") @db.Text
+  snapshotAdditionalReferences String?            @map("snapshot_additional_references") @db.Text
+  snapshotNeighborhoodName     String?            @map("snapshot_neighborhood_name") @db.VarChar(120)
+  sourceChannel                OrderSourceChannel @default(PHONE) @map("source_channel")
+  status                       OrderStatus        @default(PENDING_APPROVAL)
+  saleConfirmedAt              DateTime?          @map("sale_confirmed_at") @db.Timestamptz(3)
+  totalNio                     Decimal            @map("total_nio") @db.Decimal(12, 2)
+  approvedByUserId             String?            @map("approved_by_user_id") @db.Uuid
+  approvedAt                   DateTime?          @map("approved_at") @db.Timestamptz(3)
+  assignedAt                   DateTime?          @map("assigned_at") @db.Timestamptz(3)
+  inTransitAt                  DateTime?          @map("in_transit_at") @db.Timestamptz(3)
+  deliveredAt                  DateTime?          @map("delivered_at") @db.Timestamptz(3)
+  totalDurationSeconds         Int?               @map("total_duration_seconds")
+  transitDurationSeconds       Int?               @map("transit_duration_seconds")
+  createdByUserId              String             @map("created_by_user_id") @db.Uuid
+  createdAt                    DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                    DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  establishment     Establishment        @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  customer          Customer             @relation(fields: [establishmentId, customerId], references: [establishmentId, id], onDelete: Restrict)
+  location          Location             @relation(fields: [establishmentId, locationId], references: [establishmentId, id], onDelete: Restrict)
+  approvedByUser    User?                @relation("OrderApprovedBy", fields: [approvedByUserId], references: [id], onDelete: Restrict)
+  createdByUser     User                 @relation("OrderCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  items             OrderItem[]
+  statusHistory     OrderStatusHistory[]
+  deliveries        Delivery[]
+  commissionEntries CommissionEntry[]
+  payments          Payment[]
+
+  @@unique([establishmentId, id])
+  @@unique([establishmentId, orderNumber])
+  @@index([establishmentId, status, createdAt(sort: Desc)])
+  @@index([establishmentId, customerId, createdAt(sort: Desc)])
+  @@map("orders")
+}
+
+model OrderItem {
+  id                       String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  establishmentId          String   @map("establishment_id") @db.Uuid
+  orderId                  String   @map("order_id") @db.Uuid
+  productId                String   @map("product_id") @db.Uuid
+  fulfillmentMode          SaleMode @map("fulfillment_mode")
+  quantity                 Int
+  unitPriceNioSnapshot     Decimal  @map("unit_price_nio_snapshot") @db.Decimal(12, 2)
+  lineTotalNio             Decimal  @map("line_total_nio") @db.Decimal(12, 2)
+  isCommissionableSnapshot Boolean  @map("is_commissionable_snapshot")
+  createdAt                DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  order         Order         @relation(fields: [establishmentId, orderId], references: [establishmentId, id], onDelete: Restrict)
+  product       Product       @relation(fields: [establishmentId, productId], references: [establishmentId, id], onDelete: Restrict)
+
+  @@index([establishmentId, orderId])
+  @@map("order_items")
+}
+
+model OrderStatusHistory {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  establishmentId String   @map("establishment_id") @db.Uuid
+  orderId         String   @map("order_id") @db.Uuid
+  fromStatus      String?  @map("from_status") @db.VarChar(30)
+  toStatus        String   @map("to_status") @db.VarChar(30)
+  changedByUserId String   @map("changed_by_user_id") @db.Uuid
+  reason          String?  @db.Text
+  changedAt       DateTime @default(now()) @map("changed_at") @db.Timestamptz(3)
+
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  order         Order         @relation(fields: [establishmentId, orderId], references: [establishmentId, id], onDelete: Restrict)
+  changedByUser User          @relation("OrderStatusChangedBy", fields: [changedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([establishmentId, orderId, changedAt(sort: Desc)])
+  @@map("order_status_history")
+}
+
+// =============================================================================
+// 4.6 INVENTARIO, KARDEX DUAL, CUSTODIA Y COMPRAS (7 TABLAS — DEC-007)
+// =============================================================================
+
+model Supplier {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  establishmentId String    @map("establishment_id") @db.Uuid
+  name            String    @db.VarChar(160)
+  brandId         String?   @map("brand_id") @db.Uuid
+  phone           String?   @db.VarChar(30)
+  notes           String?   @db.Text
+  isActive        Boolean   @default(true) @map("is_active")
+  deactivatedAt   DateTime? @map("deactivated_at") @db.Timestamptz(3)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  brand         Brand?        @relation(fields: [establishmentId, brandId], references: [establishmentId, id], onDelete: Restrict)
+  purchases     Purchase[]
+
+  @@unique([establishmentId, id])
+  @@index([establishmentId, isActive])
+  @@map("suppliers")
+}
+
+model Purchase {
+  id                String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  establishmentId   String         @map("establishment_id") @db.Uuid
+  purchaseNumber    String         @map("purchase_number") @db.VarChar(40)
+  supplierId        String         @map("supplier_id") @db.Uuid
+  purchaseDate      DateTime       @map("purchase_date") @db.Date
+  status            PurchaseStatus @default(DRAFT)
+  totalCostNio      Decimal        @map("total_cost_nio") @db.Decimal(12, 2)
+  notes             String?        @db.Text
+  confirmedByUserId String?        @map("confirmed_by_user_id") @db.Uuid
+  confirmedAt       DateTime?      @map("confirmed_at") @db.Timestamptz(3)
+  createdByUserId   String         @map("created_by_user_id") @db.Uuid
+  createdAt         DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  establishment   Establishment  @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  supplier        Supplier       @relation(fields: [establishmentId, supplierId], references: [establishmentId, id], onDelete: Restrict)
+  confirmedByUser User?          @relation("PurchaseConfirmedBy", fields: [confirmedByUserId], references: [id], onDelete: Restrict)
+  createdByUser   User           @relation("PurchaseCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  items           PurchaseItem[]
+
+  @@unique([establishmentId, id])
+  @@unique([establishmentId, purchaseNumber])
+  @@index([establishmentId, purchaseDate(sort: Desc)])
+  @@map("purchases")
+}
+
+model PurchaseItem {
+  id                        String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  establishmentId           String  @map("establishment_id") @db.Uuid
+  purchaseId                String  @map("purchase_id") @db.Uuid
+  productId                 String  @map("product_id") @db.Uuid
+  quantityReceived          Int     @map("quantity_received")
+  emptiesReturnedToSupplier Int     @default(0) @map("empties_returned_to_supplier")
+  unitCostNio               Decimal @map("unit_cost_nio") @db.Decimal(12, 2)
+  lineTotalNio              Decimal @map("line_total_nio") @db.Decimal(12, 2)
+
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  purchase      Purchase      @relation(fields: [establishmentId, purchaseId], references: [establishmentId, id], onDelete: Restrict)
+  product       Product       @relation(fields: [establishmentId, productId], references: [establishmentId, id], onDelete: Restrict)
+
+  @@index([establishmentId, purchaseId])
+  @@map("purchase_items")
+}
+
+model InventoryBalance {
+  id              String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  establishmentId String         @map("establishment_id") @db.Uuid
+  productId       String         @map("product_id") @db.Uuid
+  stockCondition  StockCondition @map("stock_condition")
+  quantity        Int            @default(0)
+  updatedAt       DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  product       Product       @relation(fields: [establishmentId, productId], references: [establishmentId, id], onDelete: Restrict)
+
+  @@unique([establishmentId, productId, stockCondition])
+  @@map("inventory_balances")
+}
+
+model InventoryMovement {
+  id              String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  establishmentId String                @map("establishment_id") @db.Uuid
+  productId       String                @map("product_id") @db.Uuid
+  stockCondition  StockCondition        @map("stock_condition")
+  movementType    InventoryMovementType @map("movement_type")
+  quantityDelta   Int                   @map("quantity_delta")
+  balanceBefore   Int                   @map("balance_before")
+  balanceAfter    Int                   @map("balance_after")
+  referenceType   String                @map("reference_type") @db.VarChar(40)
+  referenceId     String                @map("reference_id") @db.Uuid
+  notes           String?               @db.Text
+  createdByUserId String                @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  product       Product       @relation(fields: [establishmentId, productId], references: [establishmentId, id], onDelete: Restrict)
+  createdByUser User          @relation("InventoryMovementCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
+
+  @@index([establishmentId, productId, stockCondition, createdAt(sort: Desc)])
+  @@map("inventory_movements")
+}
+
+model DriverCustodyBalance {
+  id              String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  establishmentId String         @map("establishment_id") @db.Uuid
+  driverId        String         @map("driver_id") @db.Uuid
+  productId       String         @map("product_id") @db.Uuid
+  stockCondition  StockCondition @map("stock_condition")
+  quantity        Int            @default(0)
+  updatedAt       DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  driver        Driver        @relation(fields: [establishmentId, driverId], references: [establishmentId, id], onDelete: Restrict)
+  product       Product       @relation(fields: [establishmentId, productId], references: [establishmentId, id], onDelete: Restrict)
+
+  @@unique([establishmentId, driverId, productId, stockCondition])
+  @@map("driver_custody_balances")
+}
+
+model DriverCustodyMovement {
+  id              String                    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  establishmentId String                    @map("establishment_id") @db.Uuid
+  driverId        String                    @map("driver_id") @db.Uuid
+  productId       String                    @map("product_id") @db.Uuid
+  stockCondition  StockCondition            @map("stock_condition")
+  movementType    DriverCustodyMovementType @map("movement_type")
+  quantityDelta   Int                       @map("quantity_delta")
+  balanceBefore   Int                       @map("balance_before")
+  balanceAfter    Int                       @map("balance_after")
+  deliveryId      String?                   @map("delivery_id") @db.Uuid
+  createdByUserId String                    @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime                  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  driver        Driver        @relation(fields: [establishmentId, driverId], references: [establishmentId, id], onDelete: Restrict)
+  product       Product       @relation(fields: [establishmentId, productId], references: [establishmentId, id], onDelete: Restrict)
+  delivery      Delivery?     @relation(fields: [establishmentId, deliveryId], references: [establishmentId, id], onDelete: Restrict)
+  createdByUser User          @relation("CustodyMovementCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
+
+  @@index([establishmentId, driverId, createdAt(sort: Desc)])
+  @@map("driver_custody_movements")
+}
+
+// =============================================================================
+// 4.7 MOTORIZADOS, ENTREGAS, COMISIONES Y LIQUIDACIONES (6 TABLAS — PROP-OQ-004)
+// =============================================================================
+
+model Driver {
+  id                   String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  establishmentId      String    @map("establishment_id") @db.Uuid
+  userId               String    @unique @map("user_id") @db.Uuid
+  driverCode           String    @map("driver_code") @db.VarChar(40)
+  vehiclePlate         String?   @map("vehicle_plate") @db.VarChar(30)
+  motoCylinderCapacity Int?      @map("moto_cylinder_capacity")
+  isActive             Boolean   @default(true) @map("is_active")
+  deactivatedAt        DateTime? @map("deactivated_at") @db.Timestamptz(3)
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  establishment         Establishment           @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  user                  User                    @relation(fields: [userId], references: [id], onDelete: Restrict)
+  custodyBalances       DriverCustodyBalance[]
+  custodyMovements      DriverCustodyMovement[]
+  deliveryParticipants  DeliveryParticipant[]
+  commissionEntries     CommissionEntry[]
+  commissionSettlements CommissionSettlement[]
+  commissionAdjustments CommissionAdjustment[]
+  driverCashSettlements DriverCashSettlement[]
+
+  @@unique([establishmentId, id])
+  @@unique([establishmentId, driverCode])
+  @@index([establishmentId, isActive])
+  @@map("drivers")
+}
+
+model Delivery {
+  id              String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  establishmentId String         @map("establishment_id") @db.Uuid
+  orderId         String         @map("order_id") @db.Uuid
+  deliveryType    DeliveryType   @default(STANDARD_ORDER) @map("delivery_type")
+  status          DeliveryStatus @default(ASSIGNED)
+  assignedAt      DateTime       @default(now()) @map("assigned_at") @db.Timestamptz(3)
+  inTransitAt     DateTime?      @map("in_transit_at") @db.Timestamptz(3)
+  deliveredAt     DateTime?      @map("delivered_at") @db.Timestamptz(3)
+  failureReason   String?        @map("failure_reason") @db.Text
+  createdByUserId String         @map("created_by_user_id") @db.Uuid
+  updatedAt       DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  establishment     Establishment           @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  order             Order                   @relation(fields: [establishmentId, orderId], references: [establishmentId, id], onDelete: Restrict)
+  createdByUser     User                    @relation("DeliveryCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  participants      DeliveryParticipant[]
+  commissionEntries CommissionEntry[]
+  custodyMovements  DriverCustodyMovement[]
+
+  @@unique([establishmentId, id])
+  @@index([establishmentId, status, assignedAt(sort: Desc)])
+  @@map("deliveries")
+}
+
+model DeliveryParticipant {
+  id              String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  establishmentId String          @map("establishment_id") @db.Uuid
+  deliveryId      String          @map("delivery_id") @db.Uuid
+  driverId        String          @map("driver_id") @db.Uuid
+  participantRole ParticipantRole @map("participant_role")
+  weight          Decimal         @db.Decimal(10, 4)
+  createdAt       DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  delivery      Delivery      @relation(fields: [establishmentId, deliveryId], references: [establishmentId, id], onDelete: Restrict)
+  driver        Driver        @relation(fields: [establishmentId, driverId], references: [establishmentId, id], onDelete: Restrict)
+
+  @@unique([establishmentId, deliveryId, driverId])
+  @@index([establishmentId, driverId, deliveryId])
+  @@map("delivery_participants")
+}
+
+model CommissionEntry {
+  id                    String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  establishmentId       String                @map("establishment_id") @db.Uuid
+  deliveryId            String                @map("delivery_id") @db.Uuid
+  orderId               String                @map("order_id") @db.Uuid
+  driverId              String                @map("driver_id") @db.Uuid
+  commissionRuleId      String                @map("commission_rule_id") @db.Uuid
+  participantRole       String                @map("participant_role") @db.VarChar(20)
+  rateSnapshot          Decimal               @map("rate_snapshot") @db.Decimal(10, 4)
+  commissionableBaseNio Decimal               @map("commissionable_base_nio") @db.Decimal(12, 2)
+  poolAmountNio         Decimal               @map("pool_amount_nio") @db.Decimal(12, 2)
+  weightSnapshot        Decimal               @map("weight_snapshot") @db.Decimal(10, 4)
+  amountNio             Decimal               @map("amount_nio") @db.Decimal(12, 2)
+  status                CommissionEntryStatus @default(ACCRUED)
+  settlementId          String?               @map("settlement_id") @db.Uuid
+  accruedAt             DateTime              @default(now()) @map("accrued_at") @db.Timestamptz(3)
+
+  establishment  Establishment          @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  delivery       Delivery               @relation(fields: [establishmentId, deliveryId], references: [establishmentId, id], onDelete: Restrict)
+  order          Order                  @relation(fields: [establishmentId, orderId], references: [establishmentId, id], onDelete: Restrict)
+  driver         Driver                 @relation(fields: [establishmentId, driverId], references: [establishmentId, id], onDelete: Restrict)
+  commissionRule CommissionRule         @relation(fields: [establishmentId, commissionRuleId], references: [establishmentId, id], onDelete: Restrict)
+  settlement     CommissionSettlement?  @relation(fields: [establishmentId, settlementId], references: [establishmentId, id], onDelete: Restrict)
+  adjustments    CommissionAdjustment[]
+
+  @@unique([establishmentId, id])
+  @@unique([deliveryId, driverId])
+  @@index([establishmentId, driverId, status, accruedAt(sort: Desc)])
+  @@map("commission_entries")
+}
+
+model CommissionSettlement {
+  id                  String                     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  establishmentId     String                     @map("establishment_id") @db.Uuid
+  settlementNumber    String                     @map("settlement_number") @db.VarChar(40)
+  driverId            String                     @map("driver_id") @db.Uuid
+  periodStart         DateTime                   @map("period_start") @db.Date
+  periodEnd           DateTime                   @map("period_end") @db.Date
+  totalEntriesNio     Decimal                    @map("total_entries_nio") @db.Decimal(12, 2)
+  totalAdjustmentsNio Decimal                    @default(0.00) @map("total_adjustments_nio") @db.Decimal(12, 2)
+  netPayableNio       Decimal                    @map("net_payable_nio") @db.Decimal(12, 2)
+  status              CommissionSettlementStatus @default(DRAFT)
+  preparedByUserId    String                     @map("prepared_by_user_id") @db.Uuid
+  preparedAt          DateTime                   @default(now()) @map("prepared_at") @db.Timestamptz(3)
+  settledByUserId     String?                    @map("settled_by_user_id") @db.Uuid
+  settledAt           DateTime?                  @map("settled_at") @db.Timestamptz(3)
+
+  establishment  Establishment          @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  driver         Driver                 @relation(fields: [establishmentId, driverId], references: [establishmentId, id], onDelete: Restrict)
+  preparedByUser User                   @relation("SettlementPreparedBy", fields: [preparedByUserId], references: [id], onDelete: Restrict)
+  settledByUser  User?                  @relation("SettlementSettledBy", fields: [settledByUserId], references: [id], onDelete: Restrict)
+  entries        CommissionEntry[]
+  adjustments    CommissionAdjustment[]
+
+  @@unique([establishmentId, id])
+  @@unique([establishmentId, settlementNumber])
+  @@index([establishmentId, driverId, status])
+  @@map("commission_settlements")
+}
+
+model CommissionAdjustment {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  establishmentId   String   @map("establishment_id") @db.Uuid
+  driverId          String   @map("driver_id") @db.Uuid
+  commissionEntryId String?  @map("commission_entry_id") @db.Uuid
+  settlementId      String?  @map("settlement_id") @db.Uuid
+  amountNio         Decimal  @map("amount_nio") @db.Decimal(12, 2)
+  reason            String   @db.Text
+  approvedByUserId  String   @map("approved_by_user_id") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  establishment   Establishment         @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  driver          Driver                @relation(fields: [establishmentId, driverId], references: [establishmentId, id], onDelete: Restrict)
+  commissionEntry CommissionEntry?      @relation(fields: [establishmentId, commissionEntryId], references: [establishmentId, id], onDelete: Restrict)
+  settlement      CommissionSettlement? @relation(fields: [establishmentId, settlementId], references: [establishmentId, id], onDelete: Restrict)
+  approvedByUser  User                  @relation("AdjustmentApprovedBy", fields: [approvedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([establishmentId, driverId, createdAt(sort: Desc)])
+  @@map("commission_adjustments")
+}
+
+// =============================================================================
+// 4.8 CAJA Y PAGOS MULTIMONEDA MVP (5 TABLAS — DEC-010)
+// =============================================================================
+
+model CashRegister {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  establishmentId String   @map("establishment_id") @db.Uuid
+  code            String   @db.VarChar(40)
+  name            String   @db.VarChar(120)
+  isActive        Boolean  @default(true) @map("is_active")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  sessions      CashSession[]
+
+  @@unique([establishmentId, id])
+  @@unique([establishmentId, code])
+  @@map("cash_registers")
+}
+
+model CashSession {
+  id                         String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  establishmentId            String            @map("establishment_id") @db.Uuid
+  cashRegisterId             String            @map("cash_register_id") @db.Uuid
+  openedByUserId             String            @map("opened_by_user_id") @db.Uuid
+  closedByUserId             String?           @map("closed_by_user_id") @db.Uuid
+  status                     CashSessionStatus @default(OPEN)
+  openingCashNio             Decimal           @default(0.00) @map("opening_cash_nio") @db.Decimal(12, 2)
+  openingCashUsd             Decimal           @default(0.00) @map("opening_cash_usd") @db.Decimal(12, 2)
+  expectedCashNio            Decimal?          @map("expected_cash_nio") @db.Decimal(12, 2)
+  expectedCashUsd            Decimal?          @map("expected_cash_usd") @db.Decimal(12, 2)
+  expectedDebitPosNio        Decimal?          @map("expected_debit_pos_nio") @db.Decimal(12, 2)
+  expectedDebitPosUsd        Decimal?          @map("expected_debit_pos_usd") @db.Decimal(12, 2)
+  countedCashNio             Decimal?          @map("counted_cash_nio") @db.Decimal(12, 2)
+  countedCashUsd             Decimal?          @map("counted_cash_usd") @db.Decimal(12, 2)
+  countedDebitPosNio         Decimal?          @map("counted_debit_pos_nio") @db.Decimal(12, 2)
+  countedDebitPosUsd         Decimal?          @map("counted_debit_pos_usd") @db.Decimal(12, 2)
+  closingExchangeRateSnapshot Decimal?         @map("closing_exchange_rate_snapshot") @db.Decimal(10, 4)
+  consolidatedTotalNio       Decimal?          @map("consolidated_total_nio") @db.Decimal(12, 2)
+  differenceNio              Decimal?          @map("difference_nio") @db.Decimal(12, 2)
+  openedAt                   DateTime          @default(now()) @map("opened_at") @db.Timestamptz(3)
+  closedAt                   DateTime?         @map("closed_at") @db.Timestamptz(3)
+  notes                      String?           @db.Text
+
+  establishment         Establishment          @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  cashRegister          CashRegister           @relation(fields: [establishmentId, cashRegisterId], references: [establishmentId, id], onDelete: Restrict)
+  openedByUser          User                   @relation("CashSessionOpenedBy", fields: [openedByUserId], references: [id], onDelete: Restrict)
+  closedByUser          User?                  @relation("CashSessionClosedBy", fields: [closedByUserId], references: [id], onDelete: Restrict)
+  payments              Payment[]
+  cashMovements         CashMovement[]
+  driverCashSettlements DriverCashSettlement[]
+
+  @@unique([establishmentId, id])
+  @@index([establishmentId, cashRegisterId, status])
+  @@map("cash_sessions")
+}
+
+model Payment {
+  id                     String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  establishmentId        String        @map("establishment_id") @db.Uuid
+  orderId                String        @map("order_id") @db.Uuid
+  cashSessionId          String?       @map("cash_session_id") @db.Uuid
+  driverCashSettlementId String?       @map("driver_cash_settlement_id") @db.Uuid
+  paymentMethod          PaymentMethod @map("payment_method")
+  currency               Currency
+  amountOriginal         Decimal       @map("amount_original") @db.Decimal(12, 2)
+  exchangeRateId         String?       @map("exchange_rate_id") @db.Uuid
+  exchangeRateApplied    Decimal?      @map("exchange_rate_applied") @db.Decimal(10, 4)
+  amountNio              Decimal       @map("amount_nio") @db.Decimal(12, 2)
+  changeNio              Decimal       @default(0.00) @map("change_nio") @db.Decimal(12, 2)
+  posReference           String?       @map("pos_reference") @db.VarChar(80)
+  status                 PaymentStatus @default(RECORDED)
+  recordedByUserId       String        @map("recorded_by_user_id") @db.Uuid
+  recordedAt             DateTime      @default(now()) @map("recorded_at") @db.Timestamptz(3)
+
+  establishment        Establishment         @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  order                Order                 @relation(fields: [establishmentId, orderId], references: [establishmentId, id], onDelete: Restrict)
+  cashSession          CashSession?          @relation(fields: [establishmentId, cashSessionId], references: [establishmentId, id], onDelete: Restrict)
+  driverCashSettlement DriverCashSettlement? @relation(fields: [establishmentId, driverCashSettlementId], references: [establishmentId, id], onDelete: Restrict)
+  exchangeRate         ExchangeRate?         @relation(fields: [establishmentId, exchangeRateId], references: [establishmentId, id], onDelete: Restrict)
+  recordedByUser       User                  @relation("PaymentRecordedBy", fields: [recordedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([establishmentId, recordedAt(sort: Desc), paymentMethod])
+  @@map("payments")
+}
+
+model CashMovement {
+  id                  String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  establishmentId     String           @map("establishment_id") @db.Uuid
+  cashSessionId       String           @map("cash_session_id") @db.Uuid
+  movementType        CashMovementType @map("movement_type")
+  currency            Currency
+  amountOriginal      Decimal          @map("amount_original") @db.Decimal(12, 2)
+  exchangeRateApplied Decimal?         @map("exchange_rate_applied") @db.Decimal(10, 4)
+  amountNio           Decimal          @map("amount_nio") @db.Decimal(12, 2)
+  direction           CashDirection
+  referenceType       String?          @map("reference_type") @db.VarChar(40)
+  referenceId         String?          @map("reference_id") @db.Uuid
+  notes               String?          @db.Text
+  createdByUserId     String           @map("created_by_user_id") @db.Uuid
+  createdAt           DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  cashSession   CashSession   @relation(fields: [establishmentId, cashSessionId], references: [establishmentId, id], onDelete: Restrict)
+  createdByUser User          @relation("CashMovementCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
+
+  @@index([establishmentId, cashSessionId, createdAt(sort: Desc)])
+  @@map("cash_movements")
+}
+
+model DriverCashSettlement {
+  id                     String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  establishmentId        String   @map("establishment_id") @db.Uuid
+  driverId               String   @map("driver_id") @db.Uuid
+  cashSessionId          String   @map("cash_session_id") @db.Uuid
+  receivedCashNio        Decimal  @default(0.00) @map("received_cash_nio") @db.Decimal(12, 2)
+  receivedCashUsd        Decimal  @default(0.00) @map("received_cash_usd") @db.Decimal(12, 2)
+  receivedPosVouchersNio Decimal  @default(0.00) @map("received_pos_vouchers_nio") @db.Decimal(12, 2)
+  receivedPosVouchersUsd Decimal  @default(0.00) @map("received_pos_vouchers_usd") @db.Decimal(12, 2)
+  settledByUserId        String   @map("settled_by_user_id") @db.Uuid
+  settledAt              DateTime @default(now()) @map("settled_at") @db.Timestamptz(3)
+  notes                  String?  @db.Text
+
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  driver        Driver        @relation(fields: [establishmentId, driverId], references: [establishmentId, id], onDelete: Restrict)
+  cashSession   CashSession   @relation(fields: [establishmentId, cashSessionId], references: [establishmentId, id], onDelete: Restrict)
+  settledByUser User          @relation("DriverCashSettledBy", fields: [settledByUserId], references: [id], onDelete: Restrict)
+  payments      Payment[]
+
+  @@unique([establishmentId, id])
+  @@index([establishmentId, cashSessionId, driverId])
+  @@map("driver_cash_settlements")
+}
