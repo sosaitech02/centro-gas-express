@@ -1,0 +1,340 @@
+'use client';
+
+import * as React from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Clock,
+  Navigation,
+  PackageCheck,
+  Truck,
+  XCircle,
+} from 'lucide-react';
+import { Badge, type BadgeProps } from '@/components/ui/badge';
+import type {
+  CatalogProduct,
+  DeliveryStatus,
+  DriverAvailabilityStatus,
+  OrderSourceChannel,
+  OrderStatus,
+  ParticipantRole,
+  ProductPriceItem,
+  SaleMode,
+} from '@/lib/api/types';
+import { cn } from '@/lib/utils';
+
+type BadgeVariant = NonNullable<BadgeProps['variant']>;
+
+export const ORDER_STATUS_META: Record<
+  OrderStatus,
+  {
+    label: string;
+    shortLabel: string;
+    variant: BadgeVariant;
+    Icon: React.ComponentType<{ className?: string }>;
+  }
+> = {
+  PENDING_APPROVAL: {
+    label: 'Pendiente de aprobación',
+    shortLabel: 'Pendiente',
+    variant: 'warning',
+    Icon: Clock,
+  },
+  APPROVED: {
+    label: 'Aprobado',
+    shortLabel: 'Aprobado',
+    variant: 'info',
+    Icon: CheckCircle2,
+  },
+  ASSIGNED: {
+    label: 'Asignado',
+    shortLabel: 'Asignado',
+    variant: 'info',
+    Icon: Truck,
+  },
+  IN_TRANSIT: {
+    label: 'En camino',
+    shortLabel: 'En camino',
+    variant: 'warning',
+    Icon: Navigation,
+  },
+  DELIVERED: {
+    label: 'Entregado',
+    shortLabel: 'Entregado',
+    variant: 'success',
+    Icon: PackageCheck,
+  },
+  FAILED: {
+    label: 'Fallido',
+    shortLabel: 'Fallido',
+    variant: 'danger',
+    Icon: AlertTriangle,
+  },
+  CANCELLED: {
+    label: 'Cancelado',
+    shortLabel: 'Cancelado',
+    variant: 'neutral',
+    Icon: XCircle,
+  },
+};
+
+export const DELIVERY_STATUS_META: Record<
+  DeliveryStatus,
+  {
+    label: string;
+    variant: BadgeVariant;
+    Icon: React.ComponentType<{ className?: string }>;
+  }
+> = {
+  ASSIGNED: {
+    label: 'Asignado',
+    variant: 'info',
+    Icon: Truck,
+  },
+  IN_TRANSIT: {
+    label: 'En camino',
+    variant: 'warning',
+    Icon: Navigation,
+  },
+  DELIVERED: {
+    label: 'Entregado',
+    variant: 'success',
+    Icon: PackageCheck,
+  },
+  FAILED: {
+    label: 'Incidencia reportada',
+    variant: 'danger',
+    Icon: AlertTriangle,
+  },
+  CANCELLED: {
+    label: 'Cancelado',
+    variant: 'neutral',
+    Icon: XCircle,
+  },
+};
+
+export const SALE_MODE_LABELS: Record<SaleMode, string> = {
+  EXCHANGE: 'Intercambio',
+  FULL_SALE: 'Venta completa',
+  STANDARD: 'Venta estándar',
+};
+
+export const ORDER_CHANNEL_LABELS: Record<OrderSourceChannel, string> = {
+  PHONE: 'Teléfono',
+  COUNTER: 'Mostrador',
+  OTHER: 'Otro',
+};
+
+export const PARTICIPANT_ROLE_LABELS: Record<ParticipantRole, string> = {
+  PRINCIPAL: 'Principal',
+  SUPPORT: 'Apoyo',
+  SUBSTITUTE: 'Suplente',
+};
+
+export const DRIVER_AVAILABILITY_META: Record<
+  DriverAvailabilityStatus,
+  { label: string; variant: BadgeVariant }
+> = {
+  AVAILABLE: { label: 'Disponible', variant: 'success' },
+  PARTIAL: { label: 'Con carga parcial', variant: 'info' },
+  AT_CAPACITY: { label: 'Capacidad llena', variant: 'warning' },
+  INACTIVE: { label: 'Inactivo', variant: 'neutral' },
+};
+
+export function getStatusLabelByCode(code: string | null): string {
+  if (!code) return 'Inicio';
+  if (code in ORDER_STATUS_META) {
+    return ORDER_STATUS_META[code as OrderStatus].label;
+  }
+  return code;
+}
+
+export function OrderStatusBadge({
+  status,
+  compact = false,
+  className,
+}: {
+  status: OrderStatus;
+  compact?: boolean;
+  className?: string;
+}) {
+  const meta = ORDER_STATUS_META[status];
+  const Icon = meta.Icon;
+  return (
+    <Badge variant={meta.variant} className={className}>
+      <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      <span>{compact ? meta.shortLabel : meta.label}</span>
+    </Badge>
+  );
+}
+
+export function DeliveryStatusBadge({
+  status,
+  className,
+}: {
+  status: DeliveryStatus;
+  className?: string;
+}) {
+  const meta = DELIVERY_STATUS_META[status];
+  const Icon = meta.Icon;
+  return (
+    <Badge variant={meta.variant} className={className}>
+      <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      <span>{meta.label}</span>
+    </Badge>
+  );
+}
+
+export function DriverAvailabilityBadge({
+  status,
+  className,
+}: {
+  status: DriverAvailabilityStatus;
+  className?: string;
+}) {
+  const meta = DRIVER_AVAILABILITY_META[status];
+  return (
+    <Badge variant={meta.variant} className={className}>
+      {meta.label}
+    </Badge>
+  );
+}
+
+/**
+ * Capa 3 — Chip rectangular identificativo de marca de cilindro.
+ * Morfología rectangular con franja lateral de color de marca, distinta a las píldoras de estado.
+ */
+export function CylinderBrandChip({
+  brandName,
+  sizeLabel,
+  colorHex,
+  fallbackLabel,
+  className,
+}: {
+  brandName: string | null;
+  sizeLabel?: string | null;
+  colorHex?: string | null;
+  fallbackLabel?: string;
+  className?: string;
+}) {
+  const swatchColor =
+    colorHex && /^#[0-9a-fA-F]{6}$/.test(colorHex) ? colorHex : '#1b4965';
+  const primaryText = brandName ?? fallbackLabel ?? 'Producto';
+
+  return (
+    <span className={cn('cge-cylinder-chip max-w-full', className)}>
+      <span
+        aria-hidden="true"
+        className="h-3.5 w-1.5 shrink-0 rounded-[2px]"
+        style={{ backgroundColor: swatchColor }}
+      />
+      <span className="truncate">{primaryText}</span>
+      {sizeLabel ? (
+        <span className="cge-num shrink-0 text-xs font-medium text-[var(--text-secondary)]">
+          {sizeLabel}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+export function getActivePriceForMode(
+  product: CatalogProduct,
+  mode: SaleMode,
+): ProductPriceItem | null {
+  return (
+    product.prices.find(
+      (price) => price.saleMode === mode && price.effectiveTo === null,
+    ) ?? null
+  );
+}
+
+export interface ProductModeOption {
+  mode: SaleMode;
+  label: string;
+  unitPriceNio: string | null;
+  enabled: boolean;
+  disabledReason: string | null;
+}
+
+/**
+ * Calcula las modalidades disponibles para un producto en recepción rápida.
+ * - "Intercambio" solo se habilita si el producto controla retorno de envase vacío
+ *   y cuenta con precio vigente configurado.
+ */
+export function getProductModeOptions(
+  product: CatalogProduct,
+): ProductModeOption[] {
+  const exchangePrice = getActivePriceForMode(product, 'EXCHANGE');
+  const fullSalePrice = getActivePriceForMode(product, 'FULL_SALE');
+  const standardPrice = getActivePriceForMode(product, 'STANDARD');
+
+  const options: ProductModeOption[] = [];
+
+  if (product.tracksEmptyReturn) {
+    options.push({
+      mode: 'EXCHANGE',
+      label: SALE_MODE_LABELS.EXCHANGE,
+      unitPriceNio: exchangePrice?.unitPriceNio ?? null,
+      enabled: Boolean(exchangePrice),
+      disabledReason: exchangePrice
+        ? null
+        : 'Sin precio vigente para intercambio',
+    });
+    options.push({
+      mode: 'FULL_SALE',
+      label: SALE_MODE_LABELS.FULL_SALE,
+      unitPriceNio: fullSalePrice?.unitPriceNio ?? null,
+      enabled: Boolean(fullSalePrice),
+      disabledReason: fullSalePrice
+        ? null
+        : 'Sin precio vigente para venta completa',
+    });
+    if (standardPrice) {
+      options.push({
+        mode: 'STANDARD',
+        label: SALE_MODE_LABELS.STANDARD,
+        unitPriceNio: standardPrice.unitPriceNio,
+        enabled: true,
+        disabledReason: null,
+      });
+    }
+  } else {
+    options.push({
+      mode: 'EXCHANGE',
+      label: SALE_MODE_LABELS.EXCHANGE,
+      unitPriceNio: null,
+      enabled: false,
+      disabledReason: 'No aplica: este producto no lleva retorno de envase',
+    });
+    if (standardPrice) {
+      options.push({
+        mode: 'STANDARD',
+        label: SALE_MODE_LABELS.STANDARD,
+        unitPriceNio: standardPrice.unitPriceNio,
+        enabled: true,
+        disabledReason: null,
+      });
+    }
+    if (fullSalePrice) {
+      options.push({
+        mode: 'FULL_SALE',
+        label: SALE_MODE_LABELS.FULL_SALE,
+        unitPriceNio: fullSalePrice.unitPriceNio,
+        enabled: true,
+        disabledReason: null,
+      });
+    }
+    if (!standardPrice && !fullSalePrice) {
+      options.push({
+        mode: 'STANDARD',
+        label: SALE_MODE_LABELS.STANDARD,
+        unitPriceNio: null,
+        enabled: false,
+        disabledReason: 'Sin precio vigente configurado',
+      });
+    }
+  }
+
+  return options;
+}

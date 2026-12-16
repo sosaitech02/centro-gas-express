@@ -69,8 +69,8 @@ export const BACKOFFICE_NAV_GROUPS: BackofficeNavGroup[] = [
         group: 'Operación',
         icon: 'order-new',
         requiredPermission: PERMISSIONS.ORDERS_CREATE,
-        waveLabel: 'Ola 2',
-        navigable: false,
+        waveLabel: null,
+        navigable: true,
       },
       {
         id: 'orders',
@@ -80,8 +80,8 @@ export const BACKOFFICE_NAV_GROUPS: BackofficeNavGroup[] = [
         group: 'Operación',
         icon: 'dispatch',
         requiredPermission: PERMISSIONS.ORDERS_READ,
-        waveLabel: 'Ola 2',
-        navigable: false,
+        waveLabel: null,
+        navigable: true,
       },
       {
         id: 'customers',

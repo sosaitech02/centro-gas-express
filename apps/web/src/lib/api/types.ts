@@ -765,3 +765,308 @@ export interface UpdateCustomerInput {
   phones?: CustomerPhoneInput[];
   locations?: CustomerLocationLinkInput[];
 }
+
+// ============================================================================
+// Ola 2B — Pedidos (SCR-04..06), Despacho y Operación Móvil (SCR-18..20)
+// ============================================================================
+
+export type OrderSourceChannel = 'PHONE' | 'COUNTER' | 'OTHER';
+
+export type OrderStatus =
+  | 'PENDING_APPROVAL'
+  | 'APPROVED'
+  | 'ASSIGNED'
+  | 'IN_TRANSIT'
+  | 'DELIVERED'
+  | 'FAILED'
+  | 'CANCELLED';
+
+export type DeliveryType = 'STANDARD_ORDER' | 'DAMAGED_REPLACEMENT';
+
+export type DeliveryStatus =
+  | 'ASSIGNED'
+  | 'IN_TRANSIT'
+  | 'DELIVERED'
+  | 'FAILED'
+  | 'CANCELLED';
+
+export type ParticipantRole = 'PRINCIPAL' | 'SUPPORT' | 'SUBSTITUTE';
+
+export type DriverAvailabilityStatus =
+  | 'AVAILABLE'
+  | 'PARTIAL'
+  | 'AT_CAPACITY'
+  | 'INACTIVE';
+
+export interface DriverListItem {
+  id: string;
+  userId: string;
+  driverCode: string;
+  fullName: string;
+  username: string;
+  vehiclePlate: string | null;
+  motoCylinderCapacity: number | null;
+  maxCylinderCapacity: number | null;
+  isActive: boolean;
+  userIsActive: boolean;
+  activeDeliveriesCount: number;
+  activeCylinderLoad: number;
+  availableCapacity: number | null;
+  availabilityStatus: DriverAvailabilityStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OrderItemView {
+  id: string;
+  productId: string;
+  sku: string;
+  productName: string;
+  categoryName: string;
+  brandName: string | null;
+  brandColorName: string | null;
+  brandColorHex: string | null;
+  sizeLabel: string | null;
+  fulfillmentMode: SaleMode;
+  quantity: number;
+  consumesMotoCapacity: boolean;
+  tracksEmptyReturn: boolean;
+  unitPriceNioSnapshot: string;
+  lineTotalNio: string;
+  isCommissionableSnapshot: boolean;
+}
+
+export interface DeliveryParticipantView {
+  id: string;
+  driverId: string;
+  driverCode: string;
+  fullName: string;
+  vehiclePlate: string | null;
+  participantRole: ParticipantRole;
+  weight: string;
+}
+
+export interface OrderDeliverySummaryView {
+  id: string;
+  deliveryType: DeliveryType;
+  status: DeliveryStatus;
+  assignedAt: string;
+  inTransitAt: string | null;
+  deliveredAt: string | null;
+  failureReason: string | null;
+  participants: DeliveryParticipantView[];
+}
+
+export interface OrderStatusHistoryItem {
+  id: string;
+  fromStatus: string | null;
+  toStatus: string;
+  reason: string | null;
+  changedAt: string;
+  changedByUser: {
+    id: string;
+    fullName: string;
+    role: UserRole;
+  };
+}
+
+export interface OrderDetailItem {
+  id: string;
+  orderNumber: string;
+  status: OrderStatus;
+  sourceChannel: OrderSourceChannel;
+  totalNio: string;
+  cylinderLoad: number;
+  customerId: string;
+  locationId: string;
+  customer: {
+    id: string;
+    customerCode: string;
+    fullName: string;
+    snapshotName: string;
+    phones: Array<{
+      id: string;
+      normalizedPhone: string;
+      rawPhone: string;
+      phoneType: string;
+      isPrimary: boolean;
+    }>;
+  };
+  location: {
+    id: string;
+    locationCode: string;
+    status: LocationStatus;
+    neighborhoodId: string | null;
+    neighborhoodName: string | null;
+    primaryAddress: string;
+    additionalReferences: string | null;
+  };
+  items: OrderItemView[];
+  activeDelivery: OrderDeliverySummaryView | null;
+  deliveries: OrderDeliverySummaryView[];
+  statusHistory: OrderStatusHistoryItem[];
+  approvedAt: string | null;
+  approvedByUser: { id: string; fullName: string; role: UserRole } | null;
+  assignedAt: string | null;
+  inTransitAt: string | null;
+  deliveredAt: string | null;
+  saleConfirmedAt: string | null;
+  totalDurationSeconds: number | null;
+  transitDurationSeconds: number | null;
+  assignedToDeliveredSeconds: number | null;
+  inTransitToDeliveredSeconds: number | null;
+  createdByUser: { id: string; fullName: string; role: UserRole };
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateOrderResponseData extends OrderDetailItem {
+  sharedPhoneWarning: boolean;
+  sharedPhoneMatches: SharedPhoneMatchItem[];
+  createdCustomerInline: boolean;
+  createdLocationInline: boolean;
+}
+
+export interface OrderListEnvelope extends PaginatedApiEnvelope<OrderDetailItem> {
+  statusCounts: Record<OrderStatus, number>;
+}
+
+export interface OrderListParams {
+  page?: number;
+  limit?: number;
+  status?: OrderStatus | '';
+  driverId?: string;
+  customerId?: string;
+  sourceChannel?: OrderSourceChannel | '';
+  dateFrom?: string;
+  dateTo?: string;
+  search?: string;
+}
+
+export interface CreateOrderInput {
+  customerId?: string;
+  inlineCustomer?: {
+    fullName: string;
+    phone?: string | null;
+    phoneType?: 'MOBILE' | 'LANDLINE';
+    notes?: string | null;
+  };
+  locationId?: string;
+  inlineLocation?: {
+    neighborhoodId?: string | null;
+    primaryAddress: string;
+    additionalReferences?: string | null;
+    confirmDuplicate?: boolean;
+  };
+  sourceChannel?: OrderSourceChannel;
+  items: Array<{
+    productId: string;
+    fulfillmentMode: SaleMode;
+    quantity: number;
+  }>;
+  autoApprove?: boolean;
+  assignDriverIds?: string[];
+  confirmCapacityOverride?: boolean;
+  locationRole?: string | null;
+  locationAlias?: string | null;
+}
+
+export interface DeliveryParticipantInput {
+  driverId: string;
+  participantRole?: ParticipantRole;
+  weight?: string;
+}
+
+export interface AssignDeliveryInput {
+  orderId: string;
+  deliveryType?: DeliveryType;
+  participants?: DeliveryParticipantInput[];
+  driverIds?: string[];
+  confirmCapacityOverride?: boolean;
+}
+
+export interface ReassignDeliveryInput {
+  participants?: DeliveryParticipantInput[];
+  driverIds?: string[];
+  reason?: string | null;
+  confirmCapacityOverride?: boolean;
+}
+
+export interface TransitionDeliveryInput {
+  toStatus: 'IN_TRANSIT' | 'DELIVERED' | 'FAILED';
+  failureReason?: string | null;
+  notes?: string | null;
+}
+
+export interface DeliveryDetailItem {
+  id: string;
+  deliveryId: string;
+  orderId: string;
+  orderNumber: string;
+  orderStatus: OrderStatus;
+  deliveryType: DeliveryType;
+  status: DeliveryStatus;
+  assignedAt: string;
+  inTransitAt: string | null;
+  deliveredAt: string | null;
+  failureReason: string | null;
+  totalDurationSeconds: number | null;
+  transitDurationSeconds: number | null;
+  assignedToDeliveredSeconds: number | null;
+  inTransitToDeliveredSeconds: number | null;
+  customer: {
+    id: string;
+    customerCode: string;
+    fullName: string;
+    primaryPhone: string | null;
+  };
+  location: {
+    neighborhoodName: string | null;
+    primaryAddress: string;
+    additionalReferences: string | null;
+  };
+  totalNio: string;
+  cylinderLoad: number;
+  items: Array<{
+    id: string;
+    productId: string;
+    sku: string;
+    productName: string;
+    brandName: string | null;
+    brandColorHex: string | null;
+    sizeLabel: string | null;
+    fulfillmentMode: SaleMode;
+    quantity: number;
+    consumesMotoCapacity: boolean;
+    unitPriceNioSnapshot: string;
+    lineTotalNio: string;
+  }>;
+  participants: DeliveryParticipantView[];
+  updatedAt: string;
+}
+
+export interface DriverMyDeliveriesSummary {
+  driverId: string;
+  driverCode: string;
+  motoCylinderCapacity: number | null;
+  activeDeliveriesCount: number;
+  completedDeliveriesCount: number;
+  failedDeliveriesCount: number;
+  deliveredCylindersCount: number;
+  deliveredItemsCount: number;
+  avgTotalDurationSeconds: number | null;
+  avgTransitDurationSeconds: number | null;
+}
+
+export interface DriverMyDeliveriesEnvelope
+  extends PaginatedApiEnvelope<DeliveryDetailItem> {
+  summary: DriverMyDeliveriesSummary;
+}
+
+export interface ListMyDeliveriesParams {
+  scope?: 'active' | 'completed' | 'all';
+  dateFrom?: string;
+  dateTo?: string;
+  page?: number;
+  limit?: number;
+}

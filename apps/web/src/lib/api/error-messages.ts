@@ -121,6 +121,57 @@ export function getHumanErrorMessage(
       return 'Solo el Administrador General puede cambiar el estado operativo de una ubicación.';
     case 'EMPTY_MATCH_SEARCH':
       return 'Ingresa al menos un teléfono, dirección principal o referencia para buscar coincidencias.';
+    case 'DRIVER_CAPACITY_EXCEEDED':
+      return 'La cantidad de cilindros supera la capacidad disponible del motorizado seleccionado. Asigna un segundo motorizado o confirma el despacho.';
+    case 'DAMAGED_REPLACEMENT_PENDING_OLA_3':
+      return 'Los reemplazos por cilindro dañado o con fuga estarán disponibles al habilitar el módulo de inventario.';
+    case 'ORDER_NOT_FOUND':
+      return 'No encontramos el pedido solicitado en este establecimiento.';
+    case 'ORDER_NOT_ASSIGNABLE':
+      return 'El pedido debe estar aprobado (o pendiente de reintento) para poder asignar un motorizado.';
+    case 'ORDER_NOT_EDITABLE':
+      return 'Solo se pueden modificar pedidos que aún estén pendientes de aprobación.';
+    case 'ORDER_ALREADY_DELIVERED':
+      return 'Este pedido ya fue entregado y no puede cancelarse.';
+    case 'ORDER_ALREADY_CANCELLED':
+      return 'Este pedido ya se encuentra cancelado.';
+    case 'ORDER_ALREADY_HAS_ACTIVE_DELIVERY':
+      return 'Este pedido ya tiene un motorizado asignado. Usa la opción Reasignar si deseas cambiarlo.';
+    case 'ORDER_INVALID_STATUS_FOR_APPROVAL':
+      return 'Este pedido ya fue aprobado o no se encuentra pendiente de aprobación.';
+    case 'ORDER_ACCESS_DENIED':
+    case 'DELIVERY_ACCESS_DENIED':
+      return 'Solo puedes consultar o actualizar las entregas que tienes asignadas.';
+    case 'DELIVERY_NOT_FOUND':
+      return 'No encontramos la entrega solicitada.';
+    case 'DELIVERY_NOT_REASSIGNABLE':
+      return 'Solo se pueden reasignar entregas que aún no han sido completadas ni canceladas.';
+    case 'INVALID_DELIVERY_TRANSITION':
+      return 'Esta acción no corresponde al estado actual de la entrega. Actualiza la pantalla para ver el estado vigente.';
+    case 'FAILURE_REASON_REQUIRED':
+      return 'Describe el motivo de la incidencia (al menos 5 caracteres) antes de confirmar.';
+    case 'DRIVER_NOT_FOUND':
+      return 'El motorizado seleccionado no existe en este establecimiento.';
+    case 'DRIVER_INACTIVE':
+      return 'El motorizado seleccionado está inactivo y no puede recibir asignaciones.';
+    case 'DRIVER_PROFILE_NOT_FOUND':
+      return 'Tu cuenta no tiene un perfil de motorizado asignado en este establecimiento.';
+    case 'PRODUCT_NOT_FOUND_OR_INACTIVE':
+      return 'Uno de los productos seleccionados no está disponible en este establecimiento.';
+    case 'PRODUCT_PRICE_NOT_CONFIGURED':
+      return 'Uno de los productos seleccionados aún no tiene un precio vigente para esa modalidad.';
+    case 'INVALID_PARTICIPANT_WEIGHTS':
+      return 'Verifica el reparto entre motorizados: los porcentajes deben ser mayores que 0 y sumar 100 %.';
+    case 'DUPLICATE_DELIVERY_DRIVER':
+      return 'Selecciona dos motorizados distintos para la entrega compartida.';
+    case 'INVALID_PARTICIPANT_COUNT':
+      return 'Selecciona 1 o 2 motorizados para la entrega.';
+    case 'LOCATION_NOT_ACTIVE':
+      return 'La ubicación seleccionada ya fue fusionada o está inactiva. Selecciona una dirección activa.';
+    case 'IDEMPOTENCY_IN_PROGRESS':
+      return 'Esta solicitud ya se está procesando. Espera unos segundos y verifica el resultado.';
+    case 'IDEMPOTENCY_CONCURRENCY_CONFLICT':
+      return 'Se detectó una operación simultánea. Actualiza la información e intenta de nuevo.';
     case 'VALIDATION_ERROR':
       return 'Revisa los campos del formulario; algunos datos no tienen el formato correcto.';
     default:

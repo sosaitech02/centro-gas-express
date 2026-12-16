@@ -141,10 +141,10 @@ test.describe('Ola 1A.1 — BackofficeShell, Navegación Responsive y Protecció
     expect(docScrollHeight).toBeLessThanOrEqual(900);
 
     // Todos los badges de Ola dentro del sidebar deben permanecer en una sola línea
-    // (9 módulos planificados restantes tras habilitar Clientes y Ubicaciones en Ola 2A)
+    // (7 módulos planificados restantes tras habilitar Recepción Rápida y Pedidos/Despacho en Ola 2B)
     const waveBadges = sidebar.locator('span', { hasText: /^Ola / });
     const badgeCount = await waveBadges.count();
-    expect(badgeCount).toBeGreaterThanOrEqual(9);
+    expect(badgeCount).toBeGreaterThanOrEqual(7);
     for (let i = 0; i < badgeCount; i += 1) {
       const box = await waveBadges.nth(i).boundingBox();
       expect(box).not.toBeNull();

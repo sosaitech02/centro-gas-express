@@ -110,3 +110,35 @@ export function percentToHundredths(input: string): bigint | null {
   const frac = (fracRaw + '00').slice(0, 2);
   return BigInt(intPart) * 100n + BigInt(frac);
 }
+
+/** Convierte un string decimal con hasta 2 decimales a centavos exactos (BigInt). */
+function nioToCents(amount: string): bigint {
+  const clean = formatFixed(amount, 2);
+  if (!/^\d+\.\d{2}$/.test(clean)) return 0n;
+  const [intPart, fracPart] = clean.split('.');
+  return BigInt(intPart) * 100n + BigInt(fracPart);
+}
+
+/** Convierte centavos exactos (BigInt) a string decimal con 2 decimales. */
+function centsToNioString(cents: bigint): string {
+  const negative = cents < 0n;
+  const abs = negative ? -cents : cents;
+  const intPart = (abs / 100n).toString();
+  const fracPart = (abs % 100n).toString().padStart(2, '0');
+  return `${negative ? '-' : ''}${intPart}.${fracPart}`;
+}
+
+/** Multiplica un precio unitario C$ por una cantidad entera sin pérdida por punto flotante. */
+export function multiplyNioAmount(unitPriceNio: string, quantity: number): string {
+  if (!Number.isInteger(quantity) || quantity <= 0) return '0.00';
+  return centsToNioString(nioToCents(unitPriceNio) * BigInt(quantity));
+}
+
+/** Suma una lista de montos C$ en centavos exactos (sin errores de punto flotante). */
+export function sumNioAmounts(amounts: string[]): string {
+  let total = 0n;
+  for (const amount of amounts) {
+    total += nioToCents(amount);
+  }
+  return centsToNioString(total);
+}

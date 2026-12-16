@@ -2,6 +2,7 @@ import {
   ApiClientError,
   type ApiEnvelope,
   type ApiErrorResponse,
+  type AssignDeliveryInput,
   type AuditLogItem,
   type AuthSessionData,
   type BrandItem,
@@ -13,6 +14,8 @@ import {
   type CreateCustomerInput,
   type CreateLocationInput,
   type CreateNeighborhoodInput,
+  type CreateOrderInput,
+  type CreateOrderResponseData,
   type CreateProductInput,
   type CreateSizeInput,
   type CreateUserInput,
@@ -21,9 +24,13 @@ import {
   type CustomerItem,
   type CustomerListParams,
   type DeactivateUserInput,
+  type DeliveryDetailItem,
+  type DriverListItem,
+  type DriverMyDeliveriesEnvelope,
   type EstablishmentSettingsData,
   type ExchangeRateItem,
   type ListAuditLogsParams,
+  type ListMyDeliveriesParams,
   type ListUsersParams,
   type LocationDetailItem,
   type LocationItem,
@@ -35,13 +42,19 @@ import {
   type MergeLocationsResponseData,
   type NeighborhoodItem,
   type NeighborhoodListParams,
+  type OrderDetailItem,
+  type OrderListEnvelope,
+  type OrderListParams,
+  type OrderStatusHistoryItem,
   type PaginatedApiEnvelope,
   type PriceHistoryParams,
   type ProductCategoryItem,
   type ProductListParams,
   type ProductPriceItem,
   type ProductSizeItem,
+  type ReassignDeliveryInput,
   type ResetPasswordResponseData,
+  type TransitionDeliveryInput,
   type UpdateBrandInput,
   type UpdateCategoryInput,
   type UpdateCustomerInput,
@@ -862,6 +875,137 @@ export const locationsApi = {
   merge(input: MergeLocationsInput, opts?: ScopedWriteOpts) {
     return apiRequest<ApiEnvelope<MergeLocationsResponseData>>(
       '/locations/merge',
+      {
+        method: 'POST',
+        body: input,
+        establishmentId: opts?.establishmentId,
+        idempotencyKey: opts?.idempotencyKey,
+      },
+    );
+  },
+};
+
+// ============================================================================
+// Ola 2B — Pedidos (SCR-04..06), Motorizados y Entregas (SCR-18..20)
+// ============================================================================
+
+export const ordersApi = {
+  list(params: OrderListParams, opts?: ScopedReadOpts) {
+    const query = buildQueryString(params as Record<string, unknown>);
+    return apiRequest<OrderListEnvelope>(`/orders${query}`, {
+      method: 'GET',
+      establishmentId: opts?.establishmentId,
+      signal: opts?.signal,
+    });
+  },
+
+  getById(id: string, opts?: ScopedReadOpts) {
+    return apiRequest<ApiEnvelope<OrderDetailItem>>(`/orders/${id}`, {
+      method: 'GET',
+      establishmentId: opts?.establishmentId,
+      signal: opts?.signal,
+    });
+  },
+
+  getHistory(id: string, opts?: ScopedReadOpts) {
+    return apiRequest<
+      ApiEnvelope<{
+        orderId: string;
+        orderNumber: string;
+        history: OrderStatusHistoryItem[];
+      }>
+    >(`/orders/${id}/history`, {
+      method: 'GET',
+      establishmentId: opts?.establishmentId,
+      signal: opts?.signal,
+    });
+  },
+
+  create(input: CreateOrderInput, opts?: ScopedWriteOpts) {
+    return apiRequest<ApiEnvelope<CreateOrderResponseData>>('/orders', {
+      method: 'POST',
+      body: input,
+      establishmentId: opts?.establishmentId,
+      idempotencyKey: opts?.idempotencyKey,
+    });
+  },
+
+  approve(id: string, notes?: string | null, opts?: ScopedWriteOpts) {
+    return apiRequest<ApiEnvelope<OrderDetailItem>>(`/orders/${id}/approve`, {
+      method: 'POST',
+      body: notes ? { notes } : {},
+      establishmentId: opts?.establishmentId,
+      idempotencyKey: opts?.idempotencyKey,
+    });
+  },
+
+  cancel(id: string, reason: string, opts?: ScopedWriteOpts) {
+    return apiRequest<ApiEnvelope<OrderDetailItem>>(`/orders/${id}/cancel`, {
+      method: 'POST',
+      body: { reason },
+      establishmentId: opts?.establishmentId,
+      idempotencyKey: opts?.idempotencyKey,
+    });
+  },
+};
+
+export const driversApi = {
+  list(params?: { isActive?: boolean; search?: string }, opts?: ScopedReadOpts) {
+    const query = buildQueryString((params ?? {}) as Record<string, unknown>);
+    return apiRequest<ApiEnvelope<DriverListItem[]>>(`/drivers${query}`, {
+      method: 'GET',
+      establishmentId: opts?.establishmentId,
+      signal: opts?.signal,
+    });
+  },
+};
+
+export const deliveriesApi = {
+  assign(input: AssignDeliveryInput, opts?: ScopedWriteOpts) {
+    return apiRequest<ApiEnvelope<DeliveryDetailItem>>('/deliveries', {
+      method: 'POST',
+      body: input,
+      establishmentId: opts?.establishmentId,
+      idempotencyKey: opts?.idempotencyKey,
+    });
+  },
+
+  reassign(id: string, input: ReassignDeliveryInput, opts?: ScopedWriteOpts) {
+    return apiRequest<ApiEnvelope<DeliveryDetailItem>>(
+      `/deliveries/${id}/reassign`,
+      {
+        method: 'PATCH',
+        body: input,
+        establishmentId: opts?.establishmentId,
+        idempotencyKey: opts?.idempotencyKey,
+      },
+    );
+  },
+
+  listMy(params: ListMyDeliveriesParams, opts?: ScopedReadOpts) {
+    const query = buildQueryString(params as Record<string, unknown>);
+    return apiRequest<DriverMyDeliveriesEnvelope>(`/deliveries/my${query}`, {
+      method: 'GET',
+      establishmentId: opts?.establishmentId,
+      signal: opts?.signal,
+    });
+  },
+
+  getById(id: string, opts?: ScopedReadOpts) {
+    return apiRequest<ApiEnvelope<DeliveryDetailItem>>(`/deliveries/${id}`, {
+      method: 'GET',
+      establishmentId: opts?.establishmentId,
+      signal: opts?.signal,
+    });
+  },
+
+  transition(
+    id: string,
+    input: TransitionDeliveryInput,
+    opts?: ScopedWriteOpts,
+  ) {
+    return apiRequest<ApiEnvelope<DeliveryDetailItem>>(
+      `/deliveries/${id}/transition`,
       {
         method: 'POST',
         body: input,
