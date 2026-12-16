@@ -64,6 +64,16 @@ describe('Ola 1A.2 — Gestión de Usuarios IAM, RBAC, Aislamiento, Concurrencia
     // Limpieza determinista de datos temporales creados durante la suite (preservando el seed de Sutiaba)
     if (prisma) {
       if (createdUserIds.length > 0) {
+        await prisma.idempotencyKey.deleteMany({
+          where: {
+            OR: [
+              { resourceId: { in: createdUserIds } },
+              { actorUserId: { in: createdUserIds } },
+            ],
+          },
+        });
+      }
+      if (createdUserIds.length > 0) {
         await prisma.auditLog.deleteMany({
           where: {
             OR: [
@@ -731,17 +741,32 @@ describe('Ola 1A.2 — Gestión de Usuarios IAM, RBAC, Aislamiento, Concurrencia
           .send(concPayload),
       ]);
 
-      expect([c1.status, c2.status].sort((a, b) => a - b)).toEqual([200, 201]);
-      const createdResp = c1.status === 201 ? c1 : c2;
-      const replayedResp = c1.status === 200 ? c1 : c2;
-      const concUserId = createdResp.body.data.user.id as string;
+      // DEC-013: una sola ejecución adquiere la reserva (201). El competidor recibe
+      // 409 IDEMPOTENCY_IN_PROGRESS + Retry-After: 1 o replay si ya estaba COMPLETED.
+      const createdResp = c1.status === 201 ? c1 : c2.status === 201 ? c2 : null;
+      const otherResp = createdResp === c1 ? c2 : c1;
+      expect(createdResp).not.toBeNull();
+      expect([200, 409]).toContain(otherResp.status);
+      if (otherResp.status === 409) {
+        expect(otherResp.body.errorCode).toBe('IDEMPOTENCY_IN_PROGRESS');
+        expect(otherResp.headers['retry-after']).toBe('1');
+      } else {
+        expect(otherResp.headers['idempotency-replayed']).toBe('true');
+      }
+      const concUserId = createdResp!.body.data.user.id as string;
       createdUserIds.push(concUserId);
-      generatedSecrets.push(createdResp.body.data.temporaryPassword as string);
-
-      expect(replayedResp.body.data.user.id).toBe(concUserId);
-      expect(replayedResp.body.data.replayed).toBe(true);
-      expect(replayedResp.body.data.temporaryPassword).toBeNull();
+      generatedSecrets.push(createdResp!.body.data.temporaryPassword as string);
+      if (otherResp.status === 200) {
+        expect(otherResp.body.data.user.id).toBe(concUserId);
+        expect(otherResp.body.data.replayed).toBe(true);
+        expect(otherResp.body.data.temporaryPassword).toBeNull();
+      }
       expect(await prisma.user.count({ where: { username: concPayload.username } })).toBe(1);
+      expect(
+        await prisma.auditLog.count({
+          where: { action: 'USER_CREATED', entityId: concUserId },
+        }),
+      ).toBe(1);
     });
 
     it('GET /api/v1/audit/logs es de solo lectura, filtra por categoría SECURITY/OPERATIONAL y no expone secretos', async () => {

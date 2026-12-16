@@ -1,8 +1,8 @@
 # CGE — Estado Actual del Proyecto (Project State)
 
-- **Estado del documento:** `APROBADO (Línea base GATE-01..GATE-04)`
-- **Versión:** `0.6.0`
-- **Última actualización:** `2026-12-15`
+- **Estado del documento:** `APROBADO (Línea base GATE-01..GATE-04 + Ola 1 + DEC-013)`
+- **Versión:** `0.7.0`
+- **Última actualización:** `2026-12-16`
 - **Ubicación:** `docs/PROJECT-STATE.md`
 
 ---
@@ -13,8 +13,8 @@
 - **Siguiente paso habilitado:** Iniciar la **Ola 1 del MVP** rumbo a **`GATE-05`** — Seguridad IAM completa (`CRUD` usuarios + salvaguarda anti-escalamiento `RNF-SEG-03` + `SCR-16`), Configuraciones Globales versionadas (`RF-CFG-01..02` + `SCR-17`), Catálogo de Productos/Marcas/Tamaños/Precios (`RF-CAT-01..02` + `SCR-09`) y consulta de Auditoría.
 - **Organización / Establecimiento objetivo del MVP:** Centro Gas Express — Establecimiento **Centro Gas Express Sutiaba** (`CONFIRMED`), bajo arquitectura de aislamiento total por establecimiento (`DEC-006`).
 - **Stack tecnológico aprobado (`PROP-001`):** Next.js `15.5.29` + React `19.3.1` + TypeScript `5.9.3` + Tailwind CSS `4.3.5` (frontend), NestJS `11.2.12` + TypeScript (backend), PostgreSQL `16.15` (Docker local), Prisma `6.19.3` y Jest `29.7.0` en monolito modular con frontend y backend separados (`CONFIRMED / APPROVED`).
-- **Estado del código fuente e infraestructura:** **Fundación ejecutable completa y verificada (`GATE-04C` `APPROVED`)** — Monorepo `pnpm 12.23.0`, Docker `postgres:16-alpine` (`5432`), Prisma 40 tablas + migración + seed Sutiaba (`verify-db.ts` `7/7 PASS`), `apps/api` NestJS (Health, IAM JWT/refresh/logout/me/change-password, Guards RBAC/aislamiento/`must_change_password`, AuditService y 8 módulos placeholder; Jest `13/13 PASS`) y `apps/web` Next.js con tokens `DESIGN.md`, `SCR-01`, `SCR-02`, `/dashboard` y `/driver` (`typecheck`, `lint` y `build` en verde). CRUDs de negocio aún no iniciados (Olas 1–4).
-- **Estado de aprobaciones (Gates):** **`GATE-01` a `GATE-04` (`04A`, `04B`, `04C`) están `APPROVED`** (`2026-12-15`). **`GATE-05` a `GATE-07` permanecen estrictamente en `PENDING`** (ver [`GATES-REGISTRY.md`](./GATES-REGISTRY.md)).
+- **Estado del código fuente e infraestructura:** **Ola 1 (1A.1, 1A.2, 1A.3, 1B.1, 1B.2) implementada y verificada** + **DEC-013 incorporada (`2026-12-16`)**: Prisma **41 tablas** (40 MVP + `idempotency_keys` técnica), migración aditiva `20261216152240_add_idempotency_keys_dec_013` aplicada, `verify-db.ts` en verde, `IdempotencyModule`/`IdempotencyService` persistentes en PostgreSQL (sin Redis ni memoria), IAM migrado al servicio común, `apps/api` NestJS y `apps/web` Next.js (`/users`, `/audit`, `/settings`, `/catalog`) con `typecheck`/`lint`/`build` en verde, Jest API `97/97 PASS` (incluye regresión 1A–1B y DEC-013) y Playwright `18/18 PASS` sobre BD aislada. **Ola 2 (clientes, ubicaciones, pedidos) todavía NO iniciada.**
+- **Estado de aprobaciones (Gates):** **`GATE-01` a `GATE-04` (`04A`, `04B`, `04C`) están `APPROVED`** (`2026-12-15`). **`GATE-05` a `GATE-07` permanecen estrictamente en `PENDING`** (ver [`GATES-REGISTRY.md`](./GATES-REGISTRY.md)). `DEC-013` queda técnicamente implementada a la espera de aprobación formal del Responsable.
 
 ---
 
@@ -44,6 +44,8 @@
 8. **Cierre formal de `GATE-04C` y `GATE-04` global (`APPROVED`, `2026-12-15`):**
    - **`04C.1`:** Git `main`, monorepo `pnpm`, `docker-compose.yml` (`postgres:16-alpine` puerto `5432`), `apps/api/prisma/schema.prisma` (40 tablas), migración `20261215230806_init_cge_mvp` (`pg_trgm`, `unaccent`, `CHECK`, GIN, 5 índices parciales), `seed.ts` idempotente y `verify-db.ts` (`7/7 PASS`).
    - **`04C.2`:** `apps/api` NestJS `11.2.12` (`PrismaModule`, `HealthModule`, `IamModule`, `AuditModule`, guards JWT/`must_change_password`/Roles/Permissions/EstablishmentContext, `GlobalExceptionFilter` y 8 módulos placeholder) + `apps/web` Next.js `15.5.29` (tokens `DESIGN.md` `#F7F7F5`/`#1B4965`/`#0F2130`, 3 fuentes, 6 primitivos `shadcn/ui`, `SCR-01`, `SCR-02`, `/dashboard` y `/driver`). Verificado con `typecheck`/`lint`/`build` en verde, Jest `13/13 PASS` y humo real en puerto `3001`.
+9. **Ola 1 cerrada en código (`2026-12-15`/`2026-12-16`):** `1A.1` shell responsive, `1A.2` IAM/Auditoría API, `1A.3` `/users` y `/audit`, `1B.1`/`1B.1b` `organization-settings` y `catalog` API, `1B.2` `/settings` (`SCR-17`) y `/catalog` (`SCR-09`). Todos verificados con `typecheck`, `lint`, `build`, Jest y Playwright en BD aislada.
+10. **DEC-013 — Idempotencia persistente y transaccional en PostgreSQL (`2026-12-16`):** nueva tabla técnica `idempotency_keys` (41.ª tabla), enum `IdempotencyStatus`, migración aditiva `20261216152240_add_idempotency_keys_dec_013` (con `CHECK` de integridad y FK compuesta a `user_establishments`), `IdempotencyModule`/`IdempotencyService` en `apps/api/src/infrastructure/idempotency/`, migración de IAM (`POST /users`, `POST /users/:id/reset-password`) desde la reserva en memoria hacia PostgreSQL, sanitización por lista blanca (`temporaryPassword: null` persistido) y pruebas unitarias + E2E de concurrencia, `lock_token`, recuperación, atomicidad, aislamiento y purga. `schema.prisma` y `verify-db.ts` actualizados a 41 tablas; seed original intacto.
 
 ---
 
@@ -57,8 +59,10 @@
 | **Arquitectura, BD, RBAC y Contratos API (`GATE-03`)** | `APPROVED` | Línea base cerrada (`v0.4.0`): `SYSTEM-ARCHITECTURE.md`, `DATABASE-DESIGN.md`, `RBAC-MATRIX.md` (`DEC-012`, 0 `PENDING`), `API-CONTRACTS.md` (76 endpoints) y `SCREEN-INVENTORY.md` (20 pantallas `SCR-01..20`). |
 | **Diseño UX/UI Crítico (`GATE-04A`)** | `APPROVED` | Sistema de diseño `DESIGN.md` (`v1.0.0`, `VIS-01` `APPROVED`) + 10 pantallas críticas (`SCR-01`, `03`, `04`, `05`, `14A`, `14B`, `15`, `18`, `19`, `20`) validadas visualmente `OK` en Stitch `5396965918396459445`. |
 | **Diseño UX/UI Complementario (`GATE-04B`)** | `APPROVED` | 11 pantallas (`SCR-02`, `SCR-06`..`SCR-13`, `SCR-16`, `SCR-17`) validadas visualmente `OK` en Stitch `5396965918396459445`. Cobertura UX/UI cerrada: **21/21 pantallas aprobadas**. |
-| **Fundación Técnica (`GATE-04C`)** | `APPROVED` | `04C.1` (Docker Postgres 16 + Prisma 40 tablas + seed + `verify-db` `7/7 PASS`) + `04C.2` (NestJS API + Next.js Web `DESIGN.md` + `typecheck`/`lint`/`build` + Jest `13/13 PASS` + humo `200`). **`GATE-04` global `APPROVED`.** |
-| **Implementación MVP — Olas 1 a 4 (`GATE-05`)** | `PENDING` *(Foco activo: Ola 1)* | Siguiente paso habilitado: Ola 1 (IAM usuarios/anti-escalamiento, Configuraciones globales, Catálogo/Precios y Auditoría). |
+| **Fundación Técnica (`GATE-04C`)** | `APPROVED` | `04C.1` (Docker Postgres 16 + Prisma + seed + `verify-db`) + `04C.2` (NestJS API + Next.js Web `DESIGN.md` + `typecheck`/`lint`/`build` + Jest + humo `200`). **`GATE-04` global `APPROVED`.** |
+| **Ola 1 (1A + 1B)** | `IMPLEMENTADA / APROBADA` | IAM/Usuarios/Auditoría (`/users`, `/audit`), Configuraciones (`/settings`) y Catálogo (`/catalog`) operativos; Playwright 18/18 y Jest API en verde sobre BD aislada. |
+| **Infraestructura de Idempotencia (`DEC-013`)** | `IMPLEMENTADA (pendiente aprobación formal)` | 41 tablas (`idempotency_keys`), `IdempotencyModule`/`IdempotencyService` persistentes, IAM migrado sin reserva en memoria, pruebas de concurrencia/seguridad/recuperación. **Ola 2 no iniciada.** |
+| **Implementación MVP — Olas 2 a 4 (`GATE-05`)** | `PENDING` | **Ola 2 NO iniciada** (Clientes, Ubicaciones con normalización/diccionario cardinal + `pg_trgm`, Pedidos). `GATE-05` no aprobado. |
 | **Impresión Operativa de Ubicaciones (`GATE-06`)** | `PENDING` *(Segunda Fase)* | `OQ-009` y `OQ-010` diferidas sin bloquear MVP. |
 | **Pagos Electrónicos en Línea (`GATE-07`)** | `PENDING` *(Segunda Fase)* | `PROP-003` aprobada como principio futuro; `OQ-011`..`015` diferidas y sin proveedor seleccionado. |
 

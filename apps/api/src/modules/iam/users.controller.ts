@@ -71,6 +71,9 @@ export class UsersController {
       },
     );
 
+    if (result.replayed) {
+      res.setHeader('Idempotency-Replayed', 'true');
+    }
     res.status(result.replayed ? HttpStatus.OK : HttpStatus.CREATED);
     return {
       data: result.data,
@@ -145,6 +148,7 @@ export class UsersController {
     @CurrentEstablishmentId() establishmentId: string,
     @Param('id', new ParseUUIDPipe()) targetUserId: string,
     @Req() req: AuthenticatedRequest,
+    @Res({ passthrough: true }) res: Response,
   ) {
     const idempotencyKey = req.header('idempotency-key');
     const result = await this.usersService.resetPassword(
@@ -159,6 +163,9 @@ export class UsersController {
       },
     );
 
+    if (result.replayed) {
+      res.setHeader('Idempotency-Replayed', 'true');
+    }
     return {
       data: result.data,
       requestId: req.requestId,

@@ -8,7 +8,8 @@ import {
 import { Prisma, UserRole } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import { randomBytes } from 'node:crypto';
-import { IdempotencyService } from '../../common/idempotency/idempotency.service';
+import { IdempotencyService } from '../../infrastructure/idempotency/idempotency.service';
+import { pickAllowedFields } from '../../infrastructure/idempotency/utils/sanitize.util';
 import type { AuthenticatedUser } from '../../common/types/auth.types';
 import { PrismaService } from '../../infrastructure/prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
@@ -86,6 +87,84 @@ export interface UserResponseView {
     motoCylinderCapacity: number | null;
     isActive: boolean;
   } | null;
+}
+
+interface CreateUserResult {
+  user: UserResponseView;
+  temporaryPassword: string | null;
+  mustChangePassword: boolean;
+  replayed: boolean;
+  temporaryPasswordNote: string | null;
+}
+
+interface ResetPasswordResult {
+  userId: string;
+  username: string;
+  mustChangePassword: boolean;
+  sessionsRevoked: number;
+  temporaryPassword: string | null;
+  replayed: boolean;
+  temporaryPasswordNote: string | null;
+}
+
+// Listas blancas explícitas para response_body de idempotencia (DEC-013 §5.8).
+const USER_REPLAY_ALLOWED_FIELDS = [
+  'id',
+  'username',
+  'email',
+  'fullName',
+  'role',
+  'isActive',
+  'mustChangePassword',
+  'deactivatedAt',
+  'createdAt',
+  'updatedAt',
+  'establishments',
+  'driverProfile',
+] as const;
+const ESTABLISHMENT_REPLAY_ALLOWED_FIELDS = [
+  'id',
+  'code',
+  'name',
+  'slug',
+  'isDefault',
+] as const;
+const DRIVER_REPLAY_ALLOWED_FIELDS = [
+  'id',
+  'establishmentId',
+  'driverCode',
+  'vehiclePlate',
+  'motoCylinderCapacity',
+  'isActive',
+] as const;
+const RESET_REPLAY_ALLOWED_FIELDS = [
+  'userId',
+  'username',
+  'mustChangePassword',
+  'sessionsRevoked',
+  'temporaryPassword',
+  'replayed',
+  'temporaryPasswordNote',
+] as const;
+
+function sanitizeUserForReplay(user: UserResponseView): UserResponseView {
+  const picked = pickAllowedFields(
+    user as unknown as Record<string, unknown>,
+    USER_REPLAY_ALLOWED_FIELDS,
+  );
+  picked.establishments = user.establishments.map((est) =>
+    pickAllowedFields(
+      est as unknown as Record<string, unknown>,
+      ESTABLISHMENT_REPLAY_ALLOWED_FIELDS,
+    ),
+  );
+  picked.driverProfile = user.driverProfile
+    ? pickAllowedFields(
+        user.driverProfile as unknown as Record<string, unknown>,
+        DRIVER_REPLAY_ALLOWED_FIELDS,
+      )
+    : null;
+  return picked as unknown as UserResponseView;
 }
 
 @Injectable()
@@ -209,129 +288,128 @@ export class UsersService {
     );
 
     const idempotencyKey = this.idempotency.normalizeKey(rawIdempotencyKey);
-    const payloadHash = this.idempotency.hashPayload({
+    const requestPayload = {
       username: dto.username,
       email: dto.email ?? null,
       fullName: dto.fullName,
       role: dto.role,
-      driverProfile: dto.driverProfile ?? null,
+      driverProfile: dto.driverProfile
+        ? {
+            driverCode: dto.driverProfile.driverCode ?? null,
+            vehiclePlate: dto.driverProfile.vehiclePlate ?? null,
+            motoCylinderCapacity: dto.driverProfile.motoCylinderCapacity ?? null,
+          }
+        : null,
       establishmentIds: targetEstablishmentIds,
-    });
+    };
+    const payloadHash = idempotencyKey
+      ? this.idempotency.computeRequestHash({ payload: requestPayload })
+      : null;
 
-    const execution = await this.idempotency.execute({
-      scope: 'POST:/users',
+    const execution = await this.idempotency.execute<CreateUserResult>({
+      operationKey: 'POST:/users',
       establishmentId,
       actorUserId: actor.id,
-      key: idempotencyKey,
-      payloadHash,
-      fallbackLookup: idempotencyKey
-        ? () =>
-            this.findPersistedCreateReplay(
-              establishmentId,
-              actor.id,
-              idempotencyKey,
-            )
-        : undefined,
-      operation: async () => {
+      idempotencyKey,
+      requestPayload,
+      responseStatus: 201,
+      resourceType: 'user',
+      execute: async (tx) => {
         const plainTemporaryPassword =
           dto.temporaryPassword ?? this.generateTemporaryPassword();
         const passwordHash = await bcrypt.hash(plainTemporaryPassword, BCRYPT_ROUNDS);
 
-        const created = await this.prisma.$transaction(async (tx) => {
-          // Verificar que todos los establecimientos objetivo existan y estén activos
-          const activeEsts = await tx.establishment.findMany({
-            where: { id: { in: targetEstablishmentIds }, isActive: true },
-            select: { id: true },
+        // Verificar que todos los establecimientos objetivo existan y estén activos
+        const activeEsts = await tx.establishment.findMany({
+          where: { id: { in: targetEstablishmentIds }, isActive: true },
+          select: { id: true },
+        });
+        if (activeEsts.length !== targetEstablishmentIds.length) {
+          throw new BadRequestException({
+            errorCode: 'INVALID_ESTABLISHMENT',
+            message: 'Uno o más establecimientos especificados no existen o están inactivos.',
           });
-          if (activeEsts.length !== targetEstablishmentIds.length) {
-            throw new BadRequestException({
-              errorCode: 'INVALID_ESTABLISHMENT',
-              message: 'Uno o más establecimientos especificados no existen o están inactivos.',
-            });
-          }
+        }
 
-          const newUser = await tx.user.create({
-            data: {
-              username: dto.username,
-              email: dto.email && dto.email.length > 0 ? dto.email : null,
-              fullName: dto.fullName,
-              passwordHash,
-              role: dto.role,
-              isActive: true,
-              mustChangePassword: true,
-              createdByUserId: actor.id,
-            },
-            select: { id: true },
-          });
-
-          await tx.userEstablishment.createMany({
-            data: targetEstablishmentIds.map((estId, idx) => ({
-              userId: newUser.id,
-              establishmentId: estId,
-              isDefault: estId === establishmentId || idx === 0,
-              isActive: true,
-            })),
-          });
-
-          if (dto.role === UserRole.DRIVER) {
-            const driverCode =
-              dto.driverProfile?.driverCode ??
-              (await this.generateNextDriverCode(tx, establishmentId));
-
-            await tx.driver.create({
-              data: {
-                establishmentId,
-                userId: newUser.id,
-                driverCode,
-                vehiclePlate: dto.driverProfile?.vehiclePlate ?? null,
-                motoCylinderCapacity: dto.driverProfile?.motoCylinderCapacity ?? null,
-                isActive: true,
-              },
-            });
-          }
-
-          const fullUser = await tx.user.findUniqueOrThrow({
-            where: { id: newUser.id },
-            select: USER_PUBLIC_SELECT,
-          });
-          const mapped = this.mapUser(fullUser);
-
-          await this.audit.record(
-            {
-              establishmentId,
-              actorUserId: actor.id,
-              actorRole: actor.role,
-              module: 'iam',
-              entityType: 'user',
-              entityId: mapped.id,
-              action: 'USER_CREATED',
-              afterData: this.toAuditSnapshot(mapped),
-              metadata: {
-                result: 'SUCCESS',
-                ip: meta.ipAddress,
-                userAgent: meta.userAgent,
-                ...(idempotencyKey
-                  ? { idempotencyKey, payloadHash }
-                  : {}),
-              },
-              requestId: meta.requestId,
-            },
-            tx,
-          );
-
-          return mapped;
+        const newUser = await tx.user.create({
+          data: {
+            username: dto.username,
+            email: dto.email && dto.email.length > 0 ? dto.email : null,
+            fullName: dto.fullName,
+            passwordHash,
+            role: dto.role,
+            isActive: true,
+            mustChangePassword: true,
+            createdByUserId: actor.id,
+          },
+          select: { id: true },
         });
 
+        await tx.userEstablishment.createMany({
+          data: targetEstablishmentIds.map((estId, idx) => ({
+            userId: newUser.id,
+            establishmentId: estId,
+            isDefault: estId === establishmentId || idx === 0,
+            isActive: true,
+          })),
+        });
+
+        if (dto.role === UserRole.DRIVER) {
+          const driverCode =
+            dto.driverProfile?.driverCode ??
+            (await this.generateNextDriverCode(tx, establishmentId));
+
+          await tx.driver.create({
+            data: {
+              establishmentId,
+              userId: newUser.id,
+              driverCode,
+              vehiclePlate: dto.driverProfile?.vehiclePlate ?? null,
+              motoCylinderCapacity: dto.driverProfile?.motoCylinderCapacity ?? null,
+              isActive: true,
+            },
+          });
+        }
+
+        const fullUser = await tx.user.findUniqueOrThrow({
+          where: { id: newUser.id },
+          select: USER_PUBLIC_SELECT,
+        });
+        const mapped = this.mapUser(fullUser);
+
+        await this.audit.record(
+          {
+            establishmentId,
+            actorUserId: actor.id,
+            actorRole: actor.role,
+            module: 'iam',
+            entityType: 'user',
+            entityId: mapped.id,
+            action: 'USER_CREATED',
+            afterData: this.toAuditSnapshot(mapped),
+            metadata: {
+              result: 'SUCCESS',
+              ip: meta.ipAddress,
+              userAgent: meta.userAgent,
+              ...(idempotencyKey && payloadHash
+                ? { idempotencyKey, payloadHash }
+                : {}),
+            },
+            requestId: meta.requestId,
+          },
+          tx,
+        );
+
         return {
-          user: created,
+          user: mapped,
           temporaryPassword: plainTemporaryPassword,
           mustChangePassword: true,
           replayed: false,
-          temporaryPasswordNote: null as string | null,
+          temporaryPasswordNote: null,
         };
       },
       sanitizeForReplay: (initial) => ({
-        user: initial.user,
+        user: sanitizeUserForReplay(initial.user),
         temporaryPassword: null,
         mustChangePassword: initial.mustChangePassword,
         replayed: true,
@@ -679,110 +757,108 @@ export class UsersService {
     meta: RequestMeta,
   ) {
     const idempotencyKey = this.idempotency.normalizeKey(rawIdempotencyKey);
-    const payloadHash = this.idempotency.hashPayload({ targetUserId });
+    const requestPayload = { targetUserId };
+    const routeParams = { id: targetUserId };
+    const payloadHash = idempotencyKey
+      ? this.idempotency.computeRequestHash({ payload: requestPayload, routeParams })
+      : null;
 
-    return this.idempotency.execute({
-      scope: 'POST:/users/reset-password',
+    return this.idempotency.execute<ResetPasswordResult>({
+      operationKey: 'POST:/users/reset-password',
       establishmentId,
       actorUserId: actor.id,
-      key: idempotencyKey,
-      payloadHash,
-      fallbackLookup: idempotencyKey
-        ? () =>
-            this.findPersistedResetReplay(
-              establishmentId,
-              actor.id,
-              idempotencyKey,
-            )
-        : undefined,
-      operation: async () => {
+      idempotencyKey,
+      requestPayload,
+      routeParams,
+      responseStatus: 200,
+      resourceType: 'user',
+      resourceId: targetUserId,
+      execute: async (tx) => {
         const plainTemporaryPassword = this.generateTemporaryPassword();
         const passwordHash = await bcrypt.hash(plainTemporaryPassword, BCRYPT_ROUNDS);
 
-        const result = await this.prisma.$transaction(async (tx) => {
-          const existing = await tx.user.findFirst({
-            where: {
-              id: targetUserId,
-              userEstablishments: { some: { establishmentId } },
-            },
-            select: { id: true, username: true, role: true, isActive: true },
-          });
-
-          if (!existing) {
-            throw new NotFoundException({
-              errorCode: 'USER_NOT_FOUND',
-              message: 'El usuario solicitado no existe en este establecimiento.',
-            });
-          }
-
-          await tx.user.update({
-            where: { id: targetUserId },
-            data: {
-              passwordHash,
-              mustChangePassword: true,
-            },
-          });
-
-          const revoked = await tx.refreshToken.updateMany({
-            where: { userId: targetUserId, revokedAt: null },
-            data: {
-              revokedAt: new Date(),
-              revocationReason: 'ADMIN_PASSWORD_RESET',
-            },
-          });
-
-          await this.audit.record(
-            {
-              establishmentId,
-              actorUserId: actor.id,
-              actorRole: actor.role,
-              module: 'iam',
-              entityType: 'user',
-              entityId: existing.id,
-              action: 'USER_PASSWORD_RESET',
-              afterData: {
-                userId: existing.id,
-                username: existing.username,
-                mustChangePassword: true,
-              },
-              metadata: {
-                revokedSessionsCount: revoked.count,
-                result: 'SUCCESS',
-                ip: meta.ipAddress,
-                userAgent: meta.userAgent,
-                ...(idempotencyKey
-                  ? { idempotencyKey, payloadHash, targetUserId: existing.id }
-                  : {}),
-              },
-              requestId: meta.requestId,
-            },
-            tx,
-          );
-
-          return {
-            userId: existing.id,
-            username: existing.username,
-            mustChangePassword: true,
-            sessionsRevoked: revoked.count,
-          };
+        const existing = await tx.user.findFirst({
+          where: {
+            id: targetUserId,
+            userEstablishments: { some: { establishmentId } },
+          },
+          select: { id: true, username: true, role: true, isActive: true },
         });
 
+        if (!existing) {
+          throw new NotFoundException({
+            errorCode: 'USER_NOT_FOUND',
+            message: 'El usuario solicitado no existe en este establecimiento.',
+          });
+        }
+
+        await tx.user.update({
+          where: { id: targetUserId },
+          data: {
+            passwordHash,
+            mustChangePassword: true,
+          },
+        });
+
+        const revoked = await tx.refreshToken.updateMany({
+          where: { userId: targetUserId, revokedAt: null },
+          data: {
+            revokedAt: new Date(),
+            revocationReason: 'ADMIN_PASSWORD_RESET',
+          },
+        });
+
+        await this.audit.record(
+          {
+            establishmentId,
+            actorUserId: actor.id,
+            actorRole: actor.role,
+            module: 'iam',
+            entityType: 'user',
+            entityId: existing.id,
+            action: 'USER_PASSWORD_RESET',
+            afterData: {
+              userId: existing.id,
+              username: existing.username,
+              mustChangePassword: true,
+            },
+            metadata: {
+              revokedSessionsCount: revoked.count,
+              result: 'SUCCESS',
+              ip: meta.ipAddress,
+              userAgent: meta.userAgent,
+              ...(idempotencyKey && payloadHash
+                ? { idempotencyKey, payloadHash, targetUserId: existing.id }
+                : {}),
+            },
+            requestId: meta.requestId,
+          },
+          tx,
+        );
+
         return {
-          ...result,
+          userId: existing.id,
+          username: existing.username,
+          mustChangePassword: true,
+          sessionsRevoked: revoked.count,
           temporaryPassword: plainTemporaryPassword,
           replayed: false,
-          temporaryPasswordNote: null as string | null,
+          temporaryPasswordNote: null,
         };
       },
-      sanitizeForReplay: (initial) => ({
-        userId: initial.userId,
-        username: initial.username,
-        mustChangePassword: initial.mustChangePassword,
-        sessionsRevoked: initial.sessionsRevoked,
-        temporaryPassword: null,
-        replayed: true,
-        temporaryPasswordNote: TEMP_PASSWORD_REPLAY_NOTE,
-      }),
+      sanitizeForReplay: (initial) =>
+        pickAllowedFields(
+          {
+            userId: initial.userId,
+            username: initial.username,
+            mustChangePassword: initial.mustChangePassword,
+            sessionsRevoked: initial.sessionsRevoked,
+            temporaryPassword: null,
+            replayed: true,
+            temporaryPasswordNote: TEMP_PASSWORD_REPLAY_NOTE,
+          },
+          RESET_REPLAY_ALLOWED_FIELDS,
+        ) as unknown as ResetPasswordResult,
     });
   }
 
@@ -922,87 +998,6 @@ export class UsersService {
       chars.push(all[bytes[i] % all.length]);
     }
     return `Cge${chars.join('')}`;
-  }
-
-  private async findPersistedCreateReplay(
-    establishmentId: string,
-    actorUserId: string,
-    idempotencyKey: string,
-  ) {
-    const existingLog = await this.prisma.auditLog.findFirst({
-      where: {
-        establishmentId,
-        actorUserId,
-        module: 'iam',
-        action: 'USER_CREATED',
-        metadata: {
-          path: ['idempotencyKey'],
-          equals: idempotencyKey,
-        },
-      },
-      orderBy: { createdAt: 'desc' },
-      select: { entityId: true, metadata: true },
-    });
-
-    if (!existingLog || !existingLog.entityId) return null;
-    const meta = (existingLog.metadata ?? {}) as Record<string, unknown>;
-    const storedHash = typeof meta.payloadHash === 'string' ? meta.payloadHash : '';
-    const userRow = await this.prisma.user.findUnique({
-      where: { id: existingLog.entityId },
-      select: USER_PUBLIC_SELECT,
-    });
-    if (!userRow) return null;
-
-    return {
-      payloadHash: storedHash,
-      replayedPayload: {
-        user: this.mapUser(userRow),
-        temporaryPassword: null,
-        mustChangePassword: userRow.mustChangePassword,
-        replayed: true,
-        temporaryPasswordNote: TEMP_PASSWORD_REPLAY_NOTE,
-      },
-    };
-  }
-
-  private async findPersistedResetReplay(
-    establishmentId: string,
-    actorUserId: string,
-    idempotencyKey: string,
-  ) {
-    const existingLog = await this.prisma.auditLog.findFirst({
-      where: {
-        establishmentId,
-        actorUserId,
-        module: 'iam',
-        action: 'USER_PASSWORD_RESET',
-        metadata: {
-          path: ['idempotencyKey'],
-          equals: idempotencyKey,
-        },
-      },
-      orderBy: { createdAt: 'desc' },
-      select: { entityId: true, metadata: true, afterData: true },
-    });
-
-    if (!existingLog || !existingLog.entityId) return null;
-    const meta = (existingLog.metadata ?? {}) as Record<string, unknown>;
-    const after = (existingLog.afterData ?? {}) as Record<string, unknown>;
-    const storedHash = typeof meta.payloadHash === 'string' ? meta.payloadHash : '';
-
-    return {
-      payloadHash: storedHash,
-      replayedPayload: {
-        userId: existingLog.entityId,
-        username: typeof after.username === 'string' ? after.username : '',
-        mustChangePassword: true,
-        sessionsRevoked:
-          typeof meta.revokedSessionsCount === 'number' ? meta.revokedSessionsCount : 0,
-        temporaryPassword: null,
-        replayed: true,
-        temporaryPasswordNote: TEMP_PASSWORD_REPLAY_NOTE,
-      },
-    };
   }
 
   private mapUser(row: SelectedUserRow): UserResponseView {

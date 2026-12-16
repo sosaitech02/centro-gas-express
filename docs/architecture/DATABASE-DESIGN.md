@@ -1,16 +1,16 @@
 # CGE — Diseño Lógico de Base de Datos (Database Design)
 
 - **Estado del documento:** `APROBADO (Línea base GATE-03)`
-- **Versión:** `1.0.0`
-- **Última actualización:** `2026-12-15`
+- **Versión:** `1.1.0`
+- **Última actualización:** `2026-12-16`
 - **Ubicación:** `docs/architecture/DATABASE-DESIGN.md`
-- **Línea base normativa:** `docs/` `v0.4.0` (`GATE-01`, `GATE-02` y `GATE-03` `APPROVED`; `PROP-001`, `PROP-OQ-004`, `PROP-OQ-006` y `DEC-012` aprobadas).
+- **Línea base normativa:** `docs/` `v0.5.0` (`GATE-01`, `GATE-02` y `GATE-03` `APPROVED`; `PROP-001`, `PROP-OQ-004`, `PROP-OQ-006`, `DEC-012` y `DEC-013` aprobadas).
 
 ---
 
 ## 1. Propósito y exclusiones explícitas del esquema MVP
 
-Este documento especifica el diseño lógico relacional (**40 tablas normalizadas**) sobre **PostgreSQL estándar**, destinado a traducirse a `prisma/schema.prisma` **únicamente después de aprobar `GATE-03`**.
+Este documento especifica el diseño lógico relacional (**41 tablas normalizadas**: 40 tablas MVP + `idempotency_keys` técnica `DEC-013`) sobre **PostgreSQL estándar**, destinado a traducirse a `prisma/schema.prisma` **únicamente después de aprobar `GATE-03`**.
 
 ### Exclusiones estrictas del esquema MVP (`OUT OF SCOPE` — `CONFIRMED`)
 - **Sin tablas de crédito comercial ni cuentas por cobrar** (`DEC-010`, `OQ-005`).
@@ -41,8 +41,9 @@ Cada establecimiento mantiene clientes, ubicaciones, catálogos, precios, invent
 
 ### 3.1. Clasificación de tablas por alcance
 1. **Tablas de nivel raíz / identidad global (5):** `organizations`, `establishments`, `users`, `user_establishments`, `refresh_tokens`.
-2. **Tablas estrictamente aisladas por establecimiento (34):** llevan columna obligatoria `establishment_id UUID NOT NULL` (`establishment_settings`, `commission_rules`, `exchange_rates`, `customers`, `customer_phones`, `neighborhoods`, `locations`, `customer_locations`, `product_categories`, `brands`, `product_sizes`, `products`, `product_prices`, `orders`, `order_items`, `order_status_history`, `suppliers`, `purchases`, `purchase_items`, `inventory_balances`, `inventory_movements`, `driver_custody_balances`, `driver_custody_movements`, `drivers`, `deliveries`, `delivery_participants`, `commission_entries`, `commission_settlements`, `commission_adjustments`, `cash_registers`, `cash_sessions`, `payments`, `cash_movements`, `driver_cash_settlements`).
+2. **Tablas estrictamente aisladas por establecimiento (35):** llevan columna obligatoria `establishment_id UUID NOT NULL` (`establishment_settings`, `commission_rules`, `exchange_rates`, `customers`, `customer_phones`, `neighborhoods`, `locations`, `customer_locations`, `product_categories`, `brands`, `product_sizes`, `products`, `product_prices`, `orders`, `order_items`, `order_status_history`, `suppliers`, `purchases`, `purchase_items`, `inventory_balances`, `inventory_movements`, `driver_custody_balances`, `driver_custody_movements`, `drivers`, `deliveries`, `delivery_participants`, `commission_entries`, `commission_settlements`, `commission_adjustments`, `cash_registers`, `cash_sessions`, `payments`, `cash_movements`, `driver_cash_settlements`, `idempotency_keys`).
 3. **Tabla transversal (1):** `audit_logs` lleva `establishment_id UUID NULL` (obligatorio en eventos de sede; `NULL` solo en eventos globales de autenticación/cuenta sin sede única).
+4. **Tabla técnica transversal con alcance de sede (incluida en el grupo 2):** `idempotency_keys` (`DEC-013`) es efímera y de infraestructura; además refuerza la pertenencia del actor mediante FK compuesta `(actor_user_id, establishment_id) → user_establishments(user_id, establishment_id)`.
 
 ### 3.2. Mecanismo anti-referencias cruzadas en PostgreSQL (`PROPOSED` técnico para cumplir `DEC-006`)
 No basta con agregar `establishment_id` como columna suelta. El aislamiento se refuerza en **dos capas**:
@@ -56,7 +57,7 @@ No basta con agregar `establishment_id` como columna suelta. El aislamiento se r
 
 ---
 
-## 4. Diseño lógico por dominio (40 tablas)
+## 4. Diseño lógico por dominio (41 tablas)
 
 ### 4.1. Organización y Configuraciones Versionadas (`organization-settings` — 5 tablas)
 
@@ -76,6 +77,22 @@ No basta con agregar `establishment_id` como columna suelta. El aislamiento se r
 | **`user_establishments`** | `CONFIRMED` | `id (PK)`, `user_id (FK)`, `establishment_id (FK)`, `is_default BOOLEAN`, `is_active BOOLEAN`, `created_at`, `UNIQUE (user_id, establishment_id)` | Vincula usuarios a establecimientos autorizados (soporta multi-sede futura). |
 | **`refresh_tokens`** | `PROPOSED` | `id (PK)`, `user_id (FK)`, `token_hash UNIQUE`, `expires_at TIMESTAMPTZ`, `revoked_at TIMESTAMPTZ NULL`, `revocation_reason VARCHAR(50) NULL`, `ip_address`, `user_agent`, `created_at` | Control de sesiones y revocación inmediata al desactivar usuario o resetear contraseña (`RBAC-MATRIX.md` §5). |
 | **`audit_logs`** | `CONFIRMED` / `PROPOSED` | `id (PK)`, `establishment_id (FK NULL)`, `actor_user_id (FK NULL)`, `actor_role VARCHAR(30)`, `module VARCHAR(40)`, `entity_type VARCHAR(50)`, `entity_id UUID NULL`, `action VARCHAR(60)`, `before_data JSONB NULL`, `after_data JSONB NULL`, `metadata JSONB NULL`, `request_id VARCHAR(64)`, `created_at TIMESTAMPTZ` | Bitácora append-only (incluye cambios de usuarios/Configuraciones, fusiones, `LOCATION_MATCH_DECISION`, ajustes y exportaciones CSV/PDF). |
+
+### 4.2.1. Idempotencia persistente transversal (`DEC-013` — 1 tabla técnica)
+
+`idempotency_keys` es una tabla **técnica y efímera** de infraestructura (comparable a `refresh_tokens`), no una entidad de negocio. Su expiración y purga controlada por lotes no contravienen `RNF-DAT-03`.
+
+**Enum `IdempotencyStatus`** (`idempotency_status`): `IN_PROGRESS` | `COMPLETED`.
+
+| Tabla | Estado diseño | Columnas clave y restricciones | Propósito |
+| :--- | :---: | :--- | :--- |
+| **`idempotency_keys`** | `CONFIRMED` (`DEC-013`) | `id (PK UUID)`, `establishment_id (FK establishments)`, `actor_user_id (FK users)`, `operation_key VARCHAR(120)`, `idempotency_key VARCHAR(128)`, `request_hash CHAR(64)`, `status IdempotencyStatus DEFAULT 'IN_PROGRESS'`, `response_status INTEGER NULL`, `response_body JSONB NULL`, `resource_type VARCHAR(64) NULL`, `resource_id VARCHAR(64) NULL`, `lock_token UUID`, `locked_until TIMESTAMPTZ(3)`, `completed_at TIMESTAMPTZ(3) NULL`, `expires_at TIMESTAMPTZ(3)`, `created_at`, `updated_at`; `UNIQUE (establishment_id, actor_user_id, operation_key, idempotency_key)` (`uq_idempotency_keys_scope`); FK compuesta `(actor_user_id, establishment_id) → user_establishments(user_id, establishment_id)`. | Reserva y replay seguro de operaciones críticas por ámbito sede + actor + operación + clave; coordina concurrencia y recuperación en PostgreSQL sin Redis. |
+
+- **Índices:** `uq_idempotency_keys_scope` (único compuesto), `idx_idempotency_keys_expires_at (expires_at)` y `idx_idempotency_keys_active_lock (establishment_id, status, locked_until)`.
+- **Máquina de estados:** `IN_PROGRESS` (reserva vigente con `lock_token` y `locked_until`; sin `response_status`, `response_body` ni `completed_at`) → `COMPLETED` (exige `response_status` y `completed_at`). Una reserva `IN_PROGRESS` con bloqueo vencido puede recuperarse generando un nuevo `lock_token`; el propietario anterior no puede confirmar.
+- **Integridad (`CHECK`):** `request_hash ~ '^[0-9a-f]{64}$'`; `operation_key` no vacío; `idempotency_key` de 8 a 128 caracteres; `response_status` entre 100 y 599 cuando existe; consistencia estricta entre `status` y campos de respuesta/cierre.
+- **Retención y purga:** TTL de retención predeterminado `24 h` (`IDEMPOTENCY_TTL_HOURS`), independiente del bloqueo de ejecución de `60 s` (`IDEMPOTENCY_LOCK_TTL_MS`). `purgeExpired(batchLimit)` elimina por lotes con `FOR UPDATE SKIP LOCKED` únicamente `COMPLETED` expirados o `IN_PROGRESS` con bloqueo vencido; no toca reservas activas ni filas en transacción.
+- **Seguridad:** `response_body` se construye con sanitización por lista blanca y **nunca** contiene contraseñas temporales, hashes, JWT/tokens, cookies, cabeceras de autorización ni secretos. En IAM `temporaryPassword` se persiste como `null` y el replay no la revela.
 
 ### 4.3. Clientes y Ubicaciones (`customers-locations` — 5 tablas — `PROP-OQ-006` `APPROVED`)
 
@@ -174,6 +191,9 @@ erDiagram
     users ||--o{ refresh_tokens : "mantiene"
     users ||--o| drivers : "perfil_motorizado"
     establishments ||--o{ audit_logs : "audita"
+    establishments ||--o{ idempotency_keys : "aisla"
+    users ||--o{ idempotency_keys : "ejecuta"
+    user_establishments ||--o{ idempotency_keys : "autoriza"
 
     establishments ||--o{ customers : "aisla"
     customers ||--o{ customer_phones : "tiene"
@@ -227,3 +247,4 @@ erDiagram
 - **`CONFIRMED` / `APPROVED` (cerradas en `GATE-02`):** Aislamiento total por establecimiento (`DEC-006`), Kardex dual + `DAMAGED_LEAK` (`DEC-007`), 3 roles + no borrado físico + duración dual (`DEC-008`), Configuraciones versionadas (`RF-CFG`), `PROP-OQ-004` (comisiones bolsa única `10 %`, `50/50` editable, `0` fallidas, redondeo 2 decimales, liquidación inmutable), `PROP-OQ-006` (N:M clientes-ubicaciones, campos separados, fusión exclusiva Admin, diccionario cardinal solo en búsqueda) y `DEC-010` (solo efectivo `C$`/`USD` y débito POS, cero crédito/ACH, vuelto en `C$`, cierre físico separado).
 - **`PROPOSED` (decisiones técnicas de implementación a aprobar en `GATE-03`):** Uso de UUIDs, llaves foráneas compuestas `(establishment_id, id)` en PostgreSQL, tablas de custodia separadas (`driver_custody_balances`/`driver_custody_movements`), tabla `refresh_tokens`, tabla `driver_cash_settlements`, manejo `TIMESTAMPTZ` UTC y uso de `pg_trgm` sobre `search_text_canonical`.
 - **`PENDING` (no bloquean el diseño lógico MVP):** Versión exacta de Prisma y sintaxis de configuración (`schema.prisma` vs. `prisma.config.ts`) al inicializar el monorepo tras `GATE-03`; decisiones de Segunda Fase (`OQ-009`..`OQ-015`).
+- **`CONFIRMED` (`DEC-013`, 2026-12-16):** Idempotencia persistente en PostgreSQL mediante `idempotency_keys` (41.ª tabla), `IdempotencyStatus` y `IdempotencyModule`/`IdempotencyService`; IAM migrado al servicio común.

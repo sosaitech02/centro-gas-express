@@ -1,10 +1,10 @@
 # CGE — Contratos de API REST (API Contracts)
 
 - **Estado del documento:** `APROBADO (Línea base GATE-03)`
-- **Versión:** `1.0.0`
-- **Última actualización:** `2026-12-15`
+- **Versión:** `1.1.0`
+- **Última actualización:** `2026-12-16`
 - **Ubicación:** `docs/architecture/API-CONTRACTS.md`
-- **Alineación 1:1:** [`SYSTEM-ARCHITECTURE.md`](./SYSTEM-ARCHITECTURE.md) (10 módulos) · [`DATABASE-DESIGN.md`](./DATABASE-DESIGN.md) (40 tablas) · [`RBAC-MATRIX.md`](../security/RBAC-MATRIX.md) (3 roles, 0 permisos `PENDING`, `DEC-012`).
+- **Alineación 1:1:** [`SYSTEM-ARCHITECTURE.md`](./SYSTEM-ARCHITECTURE.md) (10 módulos de dominio + `IdempotencyModule` transversal `DEC-013`) · [`DATABASE-DESIGN.md`](./DATABASE-DESIGN.md) (41 tablas: 40 MVP + `idempotency_keys`) · [`RBAC-MATRIX.md`](../security/RBAC-MATRIX.md) (3 roles, 0 permisos `PENDING`, `DEC-012`).
 
 ---
 
@@ -20,7 +20,26 @@
 - **Autenticación:** `Authorization: Bearer <accessToken>` + cookie `HttpOnly; Secure; SameSite=Lax` para `refresh_token`.
 - **Bloqueo `must_change_password`:** Si `users.must_change_password === true`, el guard bloquea **todas** las rutas operativas con `HTTP 403` (`errorCode: "PASSWORD_CHANGE_REQUIRED"`), permitiendo únicamente `POST /api/v1/auth/change-password` y `POST /api/v1/auth/logout`.
 - **Contexto de establecimiento (`DEC-006`, `RNF-SEG-02`):** Cabecera `X-Establishment-Id: <uuid>` validada en `EstablishmentContextGuard` contra `user_establishments`. Para `GENERAL_ADMIN`, los endpoints de dashboard consolidado aceptan `scope=consolidated` solo sobre sus sedes autorizadas.
-- **Idempotencia (`PROPOSED`):** Cabecera `Idempotency-Key: <uuid-v4>` obligatoria/recomendada en mutaciones críticas (`POST /orders`, `POST /deliveries/:id/transition`, `POST /payments`, `POST /cash/sessions/:id/close`, `POST /commissions/settlements/:id/settle`, `POST /purchases/:id/confirm`), previniendo duplicados por reintentos móviles o de red.
+- **Idempotencia persistente (`CONFIRMED` — `DEC-013`):**
+  - **Cabecera de entrada:** `Idempotency-Key` (8–128 caracteres, patrón `^[A-Za-z0-9._:-]+$`). No se normaliza silenciosamente; una clave malformada devuelve `400 INVALID_IDEMPOTENCY_KEY`. La obligatoriedad se declara por endpoint; los endpoints IAM (`POST /users`, `POST /users/:id/reset-password`) conservan su comportamiento contractual actual.
+  - **Cabecera de salida (replay):** `Idempotency-Replayed: true` (ausente en la primera ejecución).
+  - **Cabecera de espera:** `Retry-After: 1` cuando otra ejecución mantiene una reserva activa.
+  - **Ámbito de la clave:** `(establishment_id, actor_user_id, operation_key, idempotency_key)`; combinada con el hash SHA-256 canónico de payload + parámetros de ruta/consulta relevantes.
+  - **Comportamientos:**
+
+| Situación | Respuesta |
+| :--- | :--- |
+| Primera ejecución exitosa | Respuesta original (201/200 según endpoint) |
+| Misma clave y mismo payload, operación `COMPLETED` vigente | Replay: código persistido/contractual + `Idempotency-Replayed: true` + cuerpo sanitizado |
+| Misma clave y payload diferente | `409 IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_PAYLOAD` |
+| Misma clave y operación todavía `IN_PROGRESS` con bloqueo vigente | `409 IDEMPOTENCY_IN_PROGRESS` + `Retry-After: 1` |
+| Clave malformada | `400 INVALID_IDEMPOTENCY_KEY` |
+| Clave obligatoria ausente (endpoint con `@RequireIdempotencyKey()`) | `400 IDEMPOTENCY_KEY_REQUIRED` |
+| Recuperación de reserva expirada / bloqueo huérfano | Reintento controlado con nuevo `lock_token`; propietario anterior rechazado (`409 IDEMPOTENCY_LOCK_LOST`) |
+| Error de negocio | Se propaga el error contractual y se libera condicionalmente la reserva propia; negocio y auditoría se revierten |
+
+  - **Secretos:** `response_body` se sanitiza por lista blanca antes de persistir. En IAM `temporaryPassword` se persiste y reproduce como `null`; nunca se almacenan contraseñas, hashes, JWT ni tokens. Los `errorCode` de IAM existentes se preservan.
+  - **Alcance previsto:** operaciones críticas futuras (`POST /orders`, `POST /deliveries/:id/transition`, `POST /payments`, `POST /cash/sessions/:id/close`, `POST /commissions/settlements/:id/settle`, `POST /purchases/:id/confirm`) usarán la misma infraestructura `IdempotencyModule`.
 
 ### 1.3. Envoltorios estándar de respuesta, paginación y errores (`PROPOSED`)
 - **Paginación estándar (query):** `?page=1&limit=20&sortBy=createdAt&sortOrder=desc` (`limit` máximo `100`).

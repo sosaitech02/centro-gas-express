@@ -114,6 +114,11 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     };
 
     response.setHeader('X-Request-Id', requestId);
+    const retryAfterSeconds = (exception as { retryAfterSeconds?: unknown })
+      ?.retryAfterSeconds;
+    if (typeof retryAfterSeconds === 'number' && retryAfterSeconds > 0) {
+      response.setHeader('Retry-After', String(Math.ceil(retryAfterSeconds)));
+    }
     response.status(statusCode).json(body);
   }
 

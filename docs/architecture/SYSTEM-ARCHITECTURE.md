@@ -74,8 +74,8 @@ El frontend separa la experiencia en dos superficies ergonómicas sobre la misma
 
 ## 4. Arquitectura del Backend (`apps/api`)
 
-### 4.1. Mapa cohesionado de módulos NestJS (10 módulos MVP + 1 reserva Fase 2)
-En lugar de crear un módulo por tabla, el backend se organiza en **10 módulos cohesionados de dominio** que cubren los 13 dominios funcionales de [`SCOPE.md`](../SCOPE.md) §2.1:
+### 4.1. Mapa cohesionado de módulos NestJS (10 módulos MVP + 1 reserva Fase 2 + infraestructura transversal)
+En lugar de crear un módulo por tabla, el backend se organiza en **10 módulos cohesionados de dominio** que cubren los 13 dominios funcionales de [`SCOPE.md`](../SCOPE.md) §2.1, más la infraestructura transversal de idempotencia `DEC-013`:
 
 | # | Módulo NestJS | Responsabilidad de negocio | Requisitos cubiertos | Tablas propietarias ([`DATABASE-DESIGN.md`](./DATABASE-DESIGN.md)) |
 | :--- | :--- | :--- | :--- | :--- |
@@ -89,6 +89,7 @@ En lugar de crear un módulo por tabla, el backend se organiza en **10 módulos 
 | 8 | **`cash-payments`** | Cajas, apertura/cierre con arqueo físico separado (`C$`, `USD`, vouchers débito POS + consolidado `C$`), registro de pagos multimoneda con *snapshot* de tipo de cambio, vuelto en `C$` y liquidación de efectivo de motorizados. | `RF-CAJ-01..03`, `RNF-DAT-02`, `RNF-DAT-04..05`, `RNF-PCI-01` | `cash_registers`, `cash_sessions`, `payments`, `cash_movements`, `driver_cash_settlements` |
 | 9 | **`reports`** | Dashboard operativo y los 10 reportes tabulares del MVP con generación en servidor de **CSV** (`UTF-8 BOM`, `,`, `DD/MM/AAAA`, RFC 4180, anti CSV Injection) y **PDF** (logotipo inicial CGE). | `RF-DSH-01`, `RF-REP-01..07`, `RNF-EXP-01..02` | Solo lectura agregada (aislada por `establishment_id`); registra auditoría de exportación en `audit_logs` |
 | 10 | **`audit`** | Servicio transversal para escritura inmutable y consulta administrativa de `audit_logs` (usuarios, Configuraciones, fusiones, decisiones de coincidencia, ajustes, exportaciones). | `RNF-AUD-01`, `RNF-DAT-03` | `audit_logs` |
+| 11 | **`IdempotencyModule`** *(infraestructura transversal, `DEC-013`)* | `IdempotencyService`: validación de claves, canonización, SHA-256, reserva persistente, replay/conflicto, recuperación de locks, transacción de negocio+auditoría+resultado, sanitización y purga. | Transversal a mutaciones críticas (`RNF-DAT-02`, `RNF-DAT-04`) | `idempotency_keys` |
 | *(Reserva)* | **`integrations`** *(OUT OF SCOPE MVP)* | Frontera futura para pagos en línea bajo máquina de estados `PROP-003` (`GATE-07`), impresión operativa (`GATE-06`), WhatsApp/n8n y voz. | `RF-IMP-01..06`, `RF-PAG-01..08`, `RNF-PCI-02..03` | *(Sin tablas en el MVP)* |
 
 ### 4.2. Capas internas, validación, errores y pipeline de petición (`PROPOSED`)
@@ -98,7 +99,8 @@ Cada petición HTTP atraviesa una cadena uniforme en NestJS:
 3. **`RolesAndPermissionsGuard` (`RNF-SEG-01`, `RNF-SEG-03`):** Contrasta el permiso requerido por el endpoint contra la matriz definida en [`RBAC-MATRIX.md`](../security/RBAC-MATRIX.md).
 4. **`ValidationPipe` global:** Configurado con `whitelist: true`, `forbidNonWhitelisted: true` y `transform: true`. Los DTOs comerciales rechazan negativos (`@Min(0)` / `@IsPositive()`); los DTOs de notas de ajuste de comisión o movimientos correctivos autorizados son explícitos y separados (`RNF-DAT-05`).
 5. **Controller fino → Service de aplicación → Capa Prisma:** Los controllers no contienen lógica de negocio ni acceso a Prisma; delegan al service del módulo.
-6. **`GlobalExceptionFilter`:** Normaliza errores de dominio, validación, autorización (`401`/`403`), conflicto de concurrencia (`409`) y violaciones Prisma (`P2002`, `P2003`, `P2025`) a un formato JSON uniforme sin filtrar trazas internas ni SQL crudo.
+5.1. **`IdempotencyKeyGuard` (`DEC-013`):** Guard global que solo actúa cuando un endpoint declara `@RequireIdempotencyKey()`; valida presencia y formato de `Idempotency-Key` (`400` si falta o es inválida). Los endpoints IAM conservan su política contractual actual.
+6. **`GlobalExceptionFilter`:** Normaliza errores de dominio, validación, autorización (`401`/`403`), conflicto de concurrencia (`409`, incluye `Retry-After: 1` para idempotencia en progreso) y violaciones Prisma (`P2002`, `P2003`, `P2025`) a un formato JSON uniforme sin filtrar trazas internas ni SQL crudo.
 
 ### 4.3. Transacciones ACID, concurrencia e idempotencia (`CONFIRMED` objetivo / mecanismos `PROPOSED`)
 Para garantizar consistencia física y financiera ante peticiones concurrentes o reintentos de red:
@@ -106,6 +108,13 @@ Para garantizar consistencia física y financiera ante peticiones concurrentes o
 - **Separación Despacho ≠ Venta:** Despachar cilindros a un motorizado mueve stock del almacén del establecimiento a la custodia del motorizado (`driver_custody_balances`), pero **no genera venta ni comisión**. Solo la confirmación de entrega (`deliveries.status = 'DELIVERED'`) liquida la custodia, registra el retorno del vacío (en modalidad `EXCHANGE`), consolida la venta del pedido y devenga la comisión atómicamente.
 - **Idempotencia de comisiones:** La tabla `commission_entries` impone `UNIQUE (delivery_id, driver_id)` y el servicio verifica dentro de la transacción que la entrega no haya sido marcada previamente como `DELIVERED`, evitando doble devengo ante reintentos desde la vista móvil del `Motorizado`.
 - **Unicidad de sesión de caja abierta:** Un índice único parcial en PostgreSQL (`UNIQUE (establishment_id, cash_register_id) WHERE status = 'OPEN'`) impide abrir dos sesiones simultáneas o ejecutar doble cierre de la misma sesión (controlado además con `SELECT ... FOR UPDATE` sobre `cash_sessions`).
+- **Idempotencia persistente `DEC-013` (`IdempotencyModule` + `IdempotencyService`):**
+  - **PostgreSQL como única fuente de verdad:** sin Redis, sin `Map` ni estado en memoria; las claves sobreviven reinicios de la API.
+  - **Separación reserva/ejecución:** la reserva atómica persiste una fila `IN_PROGRESS` con `lock_token` UUID nuevo, `locked_until = now + IDEMPOTENCY_LOCK_TTL_MS` y `expires_at = now + IDEMPOTENCY_TTL_HOURS`. La recuperación de una reserva vencida o huérfana bloquea la fila (`SELECT … FOR UPDATE`), reevalúa estado y genera un `lock_token` nuevo.
+  - **Protección de propiedad:** la ejecución del negocio abre una transacción Prisma, bloquea la fila de idempotencia con `FOR UPDATE`, valida `status = IN_PROGRESS` y la coincidencia exacta de `lock_token`, y recién entonces ejecuta el callback con el cliente transaccional `tx`. Un propietario antiguo no puede ejecutar ni confirmar tras perder la reserva.
+  - **Atomicidad:** negocio + auditoría (`AuditService.record(input, tx)`) + sanitización + actualización a `COMPLETED` (respuesta y `resource_type`/`resource_id`) se confirman en la misma transacción. Si falla auditoría o la actualización a `COMPLETED`, todo se revierte y la reserva propia se libera condicionalmente.
+  - **Sanitización obligatoria por operación:** listas blancas explícitas antes de persistir `response_body`; jamás se almacenan contraseñas temporales, hashes, JWT, cookies ni secretos.
+  - **Purga:** `purgeExpired(batchLimit)` por lotes con `FOR UPDATE SKIP LOCKED`; ejecución automática de mantenimiento diferida a una fase posterior.
 
 ### 4.4. Estrategia de exportación CSV y PDF (`CONFIRMED` — `PROP-002`, `DEC-011`)
 - Todo reporte se genera exclusivamente en el módulo `reports` del backend `NestJS` (TypeScript), aplicando el mismo guard RBAC y filtro de `establishment_id` que la vista en pantalla (`CA-REP-01..07`).

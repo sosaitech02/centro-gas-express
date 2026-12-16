@@ -12,7 +12,7 @@ interface CheckResult {
 async function main() {
   const results: CheckResult[] = [];
 
-  // 1. Exact count of 40 tables in public schema (excluding _prisma_migrations)
+  // 1. Exact count of 41 tables in public schema (excluding _prisma_migrations): 40 MVP + idempotency_keys (DEC-013)
   const tables = await prisma.$queryRaw<Array<{ table_name: string }>>`
     SELECT table_name
     FROM information_schema.tables
@@ -22,10 +22,15 @@ async function main() {
     ORDER BY table_name;
   `;
   const tableNames = tables.map((t) => t.table_name);
+  const hasIdempotencyTable = tableNames.includes('idempotency_keys');
+  const nonIdempotencyCount = tableNames.filter((n) => n !== 'idempotency_keys').length;
   results.push({
-    name: 'Conteo exacto de 40 tablas MVP en public',
-    status: tableNames.length === 40 ? 'PASS' : 'FAIL',
-    detail: `Encontradas ${tableNames.length} tablas (esperadas: 40)`,
+    name: 'Conteo exacto de 41 tablas (40 MVP + idempotency_keys DEC-013) en public',
+    status:
+      tableNames.length === 41 && hasIdempotencyTable && nonIdempotencyCount === 40
+        ? 'PASS'
+        : 'FAIL',
+    detail: `Encontradas ${tableNames.length} tablas (esperadas: 41); idempotency_keys=${hasIdempotencyTable}; tablas MVP previas=${nonIdempotencyCount} (esperadas: 40)`,
   });
 
   // Verify zero Supabase auth tables and zero commercial credit / ACH tables
@@ -78,6 +83,62 @@ async function main() {
     name: 'Índices GIN trigramas e índices únicos parciales nativos',
     status: specialIndexes.length === 6 ? 'PASS' : 'FAIL',
     detail: `Presentes ${specialIndexes.length}/6: ${specialIndexes.map((i) => i.indexname).join(', ')}`,
+  });
+
+  // Verify DEC-013 idempotency_keys enum, indexes, FKs and CHECK constraints
+  const idempotencyEnum = await prisma.$queryRaw<Array<{ typname: string }>>`
+    SELECT t.typname
+    FROM pg_type t
+    JOIN pg_namespace n ON n.oid = t.typnamespace
+    WHERE n.nspname = 'public' AND t.typname = 'idempotency_status' AND t.typtype = 'e';
+  `;
+  const idempotencyIndexes = await prisma.$queryRaw<Array<{ indexname: string }>>`
+    SELECT indexname FROM pg_indexes
+    WHERE schemaname = 'public'
+      AND tablename = 'idempotency_keys'
+      AND indexname IN (
+        'uq_idempotency_keys_scope',
+        'idx_idempotency_keys_expires_at',
+        'idx_idempotency_keys_active_lock'
+      )
+    ORDER BY indexname;
+  `;
+  const idempotencyFks = await prisma.$queryRaw<Array<{ conname: string }>>`
+    SELECT c.conname
+    FROM pg_constraint c
+    JOIN pg_class t ON t.oid = c.conrelid
+    WHERE t.relname = 'idempotency_keys' AND c.contype = 'f'
+    ORDER BY c.conname;
+  `;
+  const idempotencyChecks = await prisma.$queryRaw<Array<{ conname: string }>>`
+    SELECT c.conname
+    FROM pg_constraint c
+    JOIN pg_class t ON t.oid = c.conrelid
+    WHERE t.relname = 'idempotency_keys' AND c.contype = 'c'
+    ORDER BY c.conname;
+  `;
+  const expectedFks = [
+    'idempotency_keys_establishment_id_fkey',
+    'idempotency_keys_actor_user_id_fkey',
+  ];
+  const expectedChecks = [
+    'chk_idempotency_keys_request_hash',
+    'chk_idempotency_keys_operation_key_not_empty',
+    'chk_idempotency_keys_idempotency_key_range',
+    'chk_idempotency_keys_response_status_range',
+    'chk_idempotency_keys_status_consistency',
+  ];
+  const fkNames = idempotencyFks.map((f) => f.conname);
+  const checkNames = idempotencyChecks.map((c) => c.conname);
+  const idempotencyOk =
+    idempotencyEnum.length === 1 &&
+    idempotencyIndexes.length === 3 &&
+    expectedFks.every((f) => fkNames.includes(f)) &&
+    expectedChecks.every((c) => checkNames.includes(c));
+  results.push({
+    name: 'Estructura idempotency_keys (DEC-013): enum, índices, FK y CHECK',
+    status: idempotencyOk ? 'PASS' : 'FAIL',
+    detail: `enum=${idempotencyEnum.length === 1 ? 'idempotency_status' : 'FALTA'}, índices=${idempotencyIndexes.length}/3, FK=${fkNames.length} [${fkNames.join(', ')}], CHECK=${checkNames.length} [${checkNames.join(', ')}]`,
   });
 
   // 3. Negative Test: Cross-establishment isolation via composite FK (DEC-006)

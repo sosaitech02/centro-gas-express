@@ -1,4 +1,8 @@
 import type { CookieOptions } from 'express';
+import {
+  parseIdempotencyLockTtlMs,
+  parseIdempotencyTtlHours,
+} from '../../infrastructure/idempotency/idempotency.constants';
 
 const MIN_JWT_SECRET_LENGTH = 32;
 const ALLOWED_SAME_SITE = new Set(['lax', 'strict', 'none']);
@@ -63,6 +67,18 @@ export function validateEnvConfig(
       );
     }
   }
+
+  // DEC-013: validar configuración de idempotencia persistente al iniciar
+  parseIdempotencyLockTtlMs(
+    config.IDEMPOTENCY_LOCK_TTL_MS === undefined
+      ? undefined
+      : String(config.IDEMPOTENCY_LOCK_TTL_MS),
+  );
+  parseIdempotencyTtlHours(
+    config.IDEMPOTENCY_TTL_HOURS === undefined
+      ? undefined
+      : String(config.IDEMPOTENCY_TTL_HOURS),
+  );
 
   return config;
 }
