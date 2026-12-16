@@ -1,14 +1,19 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import cookieParser from 'cookie-parser';
-import express from 'express';
 import helmet from 'helmet';
 
 export function configureApp(app: INestApplication): void {
+  const expressApp = app as NestExpressApplication;
+
   app.use(helmet());
   app.use(cookieParser());
-  // Límites de payload para mitigar abusos de memoria en solicitudes JSON/formularios
-  app.use(express.json({ limit: '256kb' }));
-  app.use(express.urlencoded({ extended: true, limit: '256kb' }));
+  // Límites de payload para mitigar abusos de memoria en solicitudes JSON/formularios.
+  // Se usa la API nativa de NestJS: registra los parsers como `jsonParser`/`urlencodedParser`
+  // antes de `app.init()`, por lo que `registerParserMiddleware` omite los parsers por defecto
+  // y el límite de 256kb queda efectivo (no requiere `bodyParser: false` en NestFactory).
+  expressApp.useBodyParser('json', { limit: '256kb' });
+  expressApp.useBodyParser('urlencoded', { extended: true, limit: '256kb' });
 
   const webOrigin = process.env.WEB_ORIGIN ?? 'http://localhost:3000';
   app.enableCors({
