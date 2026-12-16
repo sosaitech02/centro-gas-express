@@ -19,9 +19,11 @@ import type {
   OrderStatus,
   OrderStatusHistoryItem,
   ParticipantRole,
+  PaymentMethod,
   ProductPriceItem,
   SaleMode,
 } from '@/lib/api/types';
+import { formatNio, formatUsd } from '@/lib/format/numbers';
 import { cn } from '@/lib/utils';
 
 type BadgeVariant = NonNullable<BadgeProps['variant']>;
@@ -131,6 +133,85 @@ export const PARTICIPANT_ROLE_LABELS: Record<ParticipantRole, string> = {
   SUPPORT: 'Apoyo',
   SUBSTITUTE: 'Suplente',
 };
+
+export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
+  CASH_NIO: 'Efectivo C$',
+  CASH_USD: 'Efectivo USD',
+  DEBIT_POS_NIO: 'Tarjeta POS C$',
+  DEBIT_POS_USD: 'Tarjeta POS USD',
+};
+
+export function isPosPaymentMethod(method: PaymentMethod | null): boolean {
+  return method === 'DEBIT_POS_NIO' || method === 'DEBIT_POS_USD';
+}
+
+export function isCashPaymentMethod(method: PaymentMethod | null): boolean {
+  return method === 'CASH_NIO' || method === 'CASH_USD';
+}
+
+export function formatExpectedTenderAmount(
+  method: PaymentMethod | null,
+  amount: string | null,
+): string | null {
+  if (!method || !amount) return null;
+  if (method === 'CASH_USD') return `${formatUsd(amount)} USD`;
+  if (method === 'CASH_NIO') return formatNio(amount);
+  return null;
+}
+
+export interface ExpectedPaymentBadgeSummary {
+  kind: 'pos' | 'change' | 'exact' | 'cash_unspecified';
+  shortLabel: string;
+  tenderLabel: string | null;
+}
+
+/**
+ * Resume la instrucción operativa de pago previsto/cambio para tablas y tarjetas de motorizado.
+ * Devuelve null cuando el pedido no tiene forma de pago prevista registrada.
+ */
+export function getExpectedPaymentDispatchSummary(input: {
+  expectedPaymentMethod: PaymentMethod | null;
+  expectedTenderAmount: string | null;
+  expectedChangeNio: string | null;
+}): ExpectedPaymentBadgeSummary | null {
+  const { expectedPaymentMethod, expectedTenderAmount, expectedChangeNio } =
+    input;
+  if (!expectedPaymentMethod) return null;
+
+  if (isPosPaymentMethod(expectedPaymentMethod)) {
+    return {
+      kind: 'pos',
+      shortLabel: 'Llevar POS',
+      tenderLabel: null,
+    };
+  }
+
+  const tenderLabel = formatExpectedTenderAmount(
+    expectedPaymentMethod,
+    expectedTenderAmount,
+  );
+
+  if (expectedChangeNio !== null) {
+    if (expectedChangeNio === '0.00') {
+      return {
+        kind: 'exact',
+        shortLabel: 'Pago exacto',
+        tenderLabel,
+      };
+    }
+    return {
+      kind: 'change',
+      shortLabel: `Cambio: ${formatNio(expectedChangeNio)}`,
+      tenderLabel,
+    };
+  }
+
+  return {
+    kind: 'cash_unspecified',
+    shortLabel: PAYMENT_METHOD_LABELS[expectedPaymentMethod],
+    tenderLabel: null,
+  };
+}
 
 export const DRIVER_AVAILABILITY_META: Record<
   DriverAvailabilityStatus,

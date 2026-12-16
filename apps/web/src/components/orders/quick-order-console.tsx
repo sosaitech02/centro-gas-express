@@ -5,8 +5,10 @@ import Link from 'next/link';
 import {
   AlertTriangle,
   ArrowLeft,
+  Banknote,
   Check,
   CheckCircle2,
+  CreditCard,
   MapPin,
   Minus,
   Package,
@@ -35,6 +37,7 @@ import {
   locationsApi,
   neighborhoodsApi,
   ordersApi,
+  settingsApi,
 } from '@/lib/api/client';
 import { getHumanErrorMessage, isAbortError } from '@/lib/api/error-messages';
 import {
@@ -49,23 +52,33 @@ import {
   type MatchCandidateItem,
   type NeighborhoodItem,
   type OrderSourceChannel,
+  type PaymentMethod,
   type ProductCategoryItem,
   type SaleMode,
 } from '@/lib/api/types';
 import { PERMISSIONS } from '@/lib/auth/permissions';
 import { useSession } from '@/lib/auth/session-context';
 import {
+  convertUsdToNioExact,
+  formatExchangeRate,
   formatNio,
+  isDecimalGreaterOrEqual,
   multiplyNioAmount,
+  parseNioAmountInput,
+  subtractDecimalAmounts,
   sumNioAmounts,
 } from '@/lib/format/numbers';
 import { cn } from '@/lib/utils';
 import {
   CylinderBrandChip,
   DriverAvailabilityBadge,
+  formatExpectedTenderAmount,
   getProductModeOptions,
+  isCashPaymentMethod,
+  isPosPaymentMethod,
   ORDER_CHANNEL_LABELS,
   OrderStatusBadge,
+  PAYMENT_METHOD_LABELS,
   SALE_MODE_LABELS,
 } from './order-presentation';
 
@@ -167,6 +180,7 @@ export function QuickOrderConsole() {
   const [products, setProducts] = React.useState<CatalogProduct[]>([]);
   const [neighborhoods, setNeighborhoods] = React.useState<NeighborhoodItem[]>([]);
   const [drivers, setDrivers] = React.useState<DriverListItem[]>([]);
+  const [activeUsdRate, setActiveUsdRate] = React.useState<string | null>(null);
   const [bootLoading, setBootLoading] = React.useState(true);
   const [bootError, setBootError] = React.useState<string | null>(null);
 
@@ -209,7 +223,11 @@ export function QuickOrderConsole() {
     string[]
   >([]);
 
-  // Pie: Asignación opcional y envío
+  // Pie: Forma de pago prevista (opcional), asignación y envío
+  const [expectedPaymentMethod, setExpectedPaymentMethod] = React.useState<
+    PaymentMethod | ''
+  >('');
+  const [expectedTenderInput, setExpectedTenderInput] = React.useState('');
   const [selectedDriverIds, setSelectedDriverIds] = React.useState<string[]>([]);
   const [autoApprove, setAutoApprove] = React.useState(false);
   const [confirmDuplicate, setConfirmDuplicate] = React.useState(false);
@@ -241,27 +259,31 @@ export function QuickOrderConsole() {
       setBootError(null);
 
       try {
-        const [catRes, brandRes, prodRes, neighRes, drvRes] = await Promise.all([
-          catalogApi.listCategories(
-            { isActive: true, limit: 50 },
-            { establishmentId, signal },
-          ),
-          catalogApi.listBrands(
-            { isActive: true, limit: 50 },
-            { establishmentId, signal },
-          ),
-          catalogApi.listProducts(
-            { isActive: true, limit: 100 },
-            { establishmentId, signal },
-          ),
-          neighborhoodsApi.list(
-            { isActive: true, limit: 100 },
-            { establishmentId, signal },
-          ),
-          canAssignDelivery
-            ? driversApi.list({ isActive: true }, { establishmentId, signal })
-            : Promise.resolve({ data: [] as DriverListItem[] }),
-        ]);
+        const [catRes, brandRes, prodRes, neighRes, drvRes, settingsRes] =
+          await Promise.all([
+            catalogApi.listCategories(
+              { isActive: true, limit: 50 },
+              { establishmentId, signal },
+            ),
+            catalogApi.listBrands(
+              { isActive: true, limit: 50 },
+              { establishmentId, signal },
+            ),
+            catalogApi.listProducts(
+              { isActive: true, limit: 100 },
+              { establishmentId, signal },
+            ),
+            neighborhoodsApi.list(
+              { isActive: true, limit: 100 },
+              { establishmentId, signal },
+            ),
+            canAssignDelivery
+              ? driversApi.list({ isActive: true }, { establishmentId, signal })
+              : Promise.resolve({ data: [] as DriverListItem[] }),
+            settingsApi
+              .get({ establishmentId, signal })
+              .catch(() => null),
+          ]);
 
         if (signal?.aborted) return;
 
@@ -270,6 +292,7 @@ export function QuickOrderConsole() {
         setProducts(prodRes.data);
         setNeighborhoods(neighRes.data);
         setDrivers(drvRes.data);
+        setActiveUsdRate(settingsRes?.data.exchangeRate?.rate ?? null);
 
         // Seleccionar primer producto con precio vigente al cargar para agilidad inmediata
         if (prodRes.data.length > 0) {
@@ -415,6 +438,138 @@ export function QuickOrderConsole() {
     const totalItems = cart.reduce((acc, line) => acc + line.quantity, 0);
     return { totalNio, cylinderLoad, totalItems };
   }, [cart]);
+
+  // Vista previa exacta en vivo del cambio previsto en córdobas (centavos BigInt, cero float)
+  const expectedPaymentPreview = React.useMemo(() => {
+    if (!expectedPaymentMethod) {
+      return {
+        status: 'none' as const,
+        parsedTender: null as string | null,
+        nioEquivalent: null as string | null,
+        changeNio: null as string | null,
+        errorText: null as string | null,
+      };
+    }
+
+    if (isPosPaymentMethod(expectedPaymentMethod)) {
+      return {
+        status: 'pos' as const,
+        parsedTender: null,
+        nioEquivalent: null,
+        changeNio: null,
+        errorText: null,
+      };
+    }
+
+    const raw = expectedTenderInput.trim();
+    if (!raw) {
+      return {
+        status: 'cash_empty' as const,
+        parsedTender: null,
+        nioEquivalent: null,
+        changeNio: null,
+        errorText: null,
+      };
+    }
+
+    const parsedTender = parseNioAmountInput(raw);
+    if (!parsedTender || parsedTender === '0.00') {
+      return {
+        status: 'invalid' as const,
+        parsedTender: null,
+        nioEquivalent: null,
+        changeNio: null,
+        errorText: 'Ingresa un monto válido mayor a cero (hasta 2 decimales).',
+      };
+    }
+
+    if (expectedPaymentMethod === 'CASH_NIO') {
+      if (cart.length === 0) {
+        return {
+          status: 'waiting_cart' as const,
+          parsedTender,
+          nioEquivalent: parsedTender,
+          changeNio: null,
+          errorText: null,
+        };
+      }
+      if (!isDecimalGreaterOrEqual(parsedTender, cartSummary.totalNio)) {
+        return {
+          status: 'insufficient' as const,
+          parsedTender,
+          nioEquivalent: parsedTender,
+          changeNio: null,
+          errorText: `El monto ingresado (${formatNio(parsedTender)}) no cubre el total del pedido (${formatNio(cartSummary.totalNio)}).`,
+        };
+      }
+      const changeNio = subtractDecimalAmounts(parsedTender, cartSummary.totalNio);
+      return {
+        status: changeNio === '0.00' ? ('exact' as const) : ('change' as const),
+        parsedTender,
+        nioEquivalent: parsedTender,
+        changeNio,
+        errorText: null,
+      };
+    }
+
+    // CASH_USD: convertir con tipo de cambio vigente para vista previa en C$
+    if (!activeUsdRate) {
+      return {
+        status: 'no_rate' as const,
+        parsedTender,
+        nioEquivalent: null,
+        changeNio: null,
+        errorText:
+          'No hay tipo de cambio vigente configurado para calcular el cambio en córdobas.',
+      };
+    }
+
+    const nioEquivalent = convertUsdToNioExact(parsedTender, activeUsdRate);
+    if (!nioEquivalent) {
+      return {
+        status: 'invalid' as const,
+        parsedTender: null,
+        nioEquivalent: null,
+        changeNio: null,
+        errorText: 'Ingresa un monto en dólares válido.',
+      };
+    }
+
+    if (cart.length === 0) {
+      return {
+        status: 'waiting_cart' as const,
+        parsedTender,
+        nioEquivalent,
+        changeNio: null,
+        errorText: null,
+      };
+    }
+
+    if (!isDecimalGreaterOrEqual(nioEquivalent, cartSummary.totalNio)) {
+      return {
+        status: 'insufficient' as const,
+        parsedTender,
+        nioEquivalent,
+        changeNio: null,
+        errorText: `El equivalente (${formatNio(nioEquivalent)}) no cubre el total del pedido (${formatNio(cartSummary.totalNio)}).`,
+      };
+    }
+
+    const changeNio = subtractDecimalAmounts(nioEquivalent, cartSummary.totalNio);
+    return {
+      status: changeNio === '0.00' ? ('exact' as const) : ('change' as const),
+      parsedTender,
+      nioEquivalent,
+      changeNio,
+      errorText: null,
+    };
+  }, [
+    expectedPaymentMethod,
+    expectedTenderInput,
+    cart.length,
+    cartSummary.totalNio,
+    activeUsdRate,
+  ]);
 
   // Capacidad combinada de los motorizados seleccionados
   const selectedDrivers = React.useMemo(() => {
@@ -725,6 +880,8 @@ export function QuickOrderConsole() {
     setSuggestedLocations([]);
     setLiveSharedPhoneWarning(false);
     setLiveSharedPhoneNames([]);
+    setExpectedPaymentMethod('');
+    setExpectedTenderInput('');
     setSelectedDriverIds([]);
     setAutoApprove(false);
     setConfirmDuplicate(false);
@@ -762,6 +919,18 @@ export function QuickOrderConsole() {
       return;
     }
 
+    if (
+      expectedPaymentPreview.status === 'invalid' ||
+      expectedPaymentPreview.status === 'insufficient' ||
+      expectedPaymentPreview.status === 'no_rate'
+    ) {
+      setSubmitError(
+        expectedPaymentPreview.errorText ??
+          'Verifica el monto previsto de pago antes de registrar el pedido.',
+      );
+      return;
+    }
+
     const payload: CreateOrderInput = {
       sourceChannel,
       items: cart.map((line) => ({
@@ -770,6 +939,16 @@ export function QuickOrderConsole() {
         quantity: line.quantity,
       })),
     };
+
+    if (expectedPaymentMethod) {
+      payload.expectedPaymentMethod = expectedPaymentMethod;
+      if (
+        isCashPaymentMethod(expectedPaymentMethod) &&
+        expectedPaymentPreview.parsedTender
+      ) {
+        payload.expectedTenderAmount = expectedPaymentPreview.parsedTender;
+      }
+    }
 
     if (selectedCustomer) {
       payload.customerId = selectedCustomer.id;
@@ -973,6 +1152,39 @@ export function QuickOrderConsole() {
                     Pendiente de asignación en el tablero de despacho.
                   </p>
                 )}
+                {createdOrder.expectedPaymentMethod ? (
+                  <div className="mt-2.5 rounded-md border border-[var(--border)] bg-[var(--card)] px-3 py-2 text-xs">
+                    <span className="font-semibold text-[var(--foreground)]">
+                      Pago previsto:{' '}
+                      {PAYMENT_METHOD_LABELS[createdOrder.expectedPaymentMethod]}
+                    </span>
+                    {isPosPaymentMethod(createdOrder.expectedPaymentMethod) ? (
+                      <span className="ml-2 font-semibold text-[var(--primary)]">
+                        · Llevar datáfono POS
+                      </span>
+                    ) : createdOrder.expectedChangeNio !== null ? (
+                      <span className="ml-2">
+                        · Paga con{' '}
+                        <strong className="cge-num">
+                          {formatExpectedTenderAmount(
+                            createdOrder.expectedPaymentMethod,
+                            createdOrder.expectedTenderAmount,
+                          )}
+                        </strong>
+                        {' · '}
+                        {createdOrder.expectedChangeNio === '0.00' ? (
+                          <strong className="text-[var(--status-success-text)]">
+                            Pago exacto (sin cambio)
+                          </strong>
+                        ) : (
+                          <strong className="cge-num text-[var(--primary)]">
+                            Llevar cambio: {formatNio(createdOrder.expectedChangeNio)}
+                          </strong>
+                        )}
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
             </div>
 
@@ -2051,16 +2263,277 @@ export function QuickOrderConsole() {
         </div>
 
         {/* ================================================================
-            PIE DE CONSOLA — ASIGNACIÓN OPCIONAL Y CIERRE EN 1 ACCIÓN
+            PIE DE CONSOLA — PAGO PREVISTO, ASIGNACIÓN OPCIONAL Y CIERRE
             ================================================================ */}
         <Card>
-          <CardContent className="space-y-4 p-4 sm:p-5">
+          <CardContent className="space-y-5 p-4 sm:p-5">
+            {/* Bloque 3: Forma de pago prevista y cambio (opcional) */}
+            <div
+              className="space-y-3"
+              data-testid="expected-payment-section"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="flex items-center gap-1.5 font-heading text-sm font-semibold text-[var(--foreground)]">
+                    <Banknote
+                      className="h-4 w-4 text-[var(--primary)]"
+                      aria-hidden="true"
+                    />
+                    <span>3. Forma de pago prevista y cambio (opcional)</span>
+                  </h2>
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    Indica cómo pagará el cliente para calcular el cambio exacto que debe llevar el motorizado o si requiere datáfono POS.
+                  </p>
+                </div>
+                {expectedPaymentMethod ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      invalidateIdempotencyKey();
+                      setExpectedPaymentMethod('');
+                      setExpectedTenderInput('');
+                      setSubmitError(null);
+                    }}
+                    className="text-xs font-semibold text-[var(--primary)] hover:underline"
+                  >
+                    Limpiar pago previsto
+                  </button>
+                ) : null}
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {(
+                  [
+                    { value: '', label: 'Sin especificar' },
+                    { value: 'CASH_NIO', label: PAYMENT_METHOD_LABELS.CASH_NIO },
+                    { value: 'CASH_USD', label: PAYMENT_METHOD_LABELS.CASH_USD },
+                    {
+                      value: 'DEBIT_POS_NIO',
+                      label: PAYMENT_METHOD_LABELS.DEBIT_POS_NIO,
+                    },
+                    {
+                      value: 'DEBIT_POS_USD',
+                      label: PAYMENT_METHOD_LABELS.DEBIT_POS_USD,
+                    },
+                  ] as Array<{ value: PaymentMethod | ''; label: string }>
+                ).map((opt) => {
+                  const isActive = expectedPaymentMethod === opt.value;
+                  return (
+                    <button
+                      key={opt.value || 'NONE'}
+                      type="button"
+                      data-testid={`expected-payment-opt-${opt.value || 'NONE'}`}
+                      onClick={() => {
+                        invalidateIdempotencyKey();
+                        setExpectedPaymentMethod(opt.value);
+                        setExpectedTenderInput('');
+                        setSubmitError(null);
+                      }}
+                      className={cn(
+                        'rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors',
+                        isActive
+                          ? 'border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)]'
+                          : 'border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:bg-[var(--surface-subtle)]',
+                      )}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {expectedPaymentMethod &&
+              isPosPaymentMethod(expectedPaymentMethod) ? (
+                <Alert variant="info" data-testid="expected-payment-pos-notice">
+                  <CreditCard
+                    className="mt-0.5 h-4 w-4 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <div className="text-xs">
+                    <p className="font-semibold">Llevar datáfono POS</p>
+                    <p className="mt-0.5">
+                      Se indicará al motorizado llevar datáfono POS para cobrar{' '}
+                      <strong className="cge-num">
+                        {formatNio(cartSummary.totalNio)}
+                      </strong>{' '}
+                      con {PAYMENT_METHOD_LABELS[expectedPaymentMethod]}.
+                    </p>
+                  </div>
+                </Alert>
+              ) : null}
+
+              {expectedPaymentMethod &&
+              isCashPaymentMethod(expectedPaymentMethod) ? (
+                <div className="grid gap-3 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5 sm:grid-cols-12 sm:items-end">
+                  <div className="space-y-1.5 sm:col-span-6">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <Label
+                        htmlFor="quick-expected-tender"
+                        className="text-xs"
+                      >
+                        {expectedPaymentMethod === 'CASH_USD'
+                          ? 'Cliente paga con (USD)'
+                          : 'Cliente paga con (C$)'}
+                      </Label>
+                      {expectedPaymentMethod === 'CASH_USD' && activeUsdRate ? (
+                        <span className="cge-num text-[11px] font-semibold text-[var(--text-secondary)]">
+                          TC ref. {formatExchangeRate(activeUsdRate)}
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Input
+                        id="quick-expected-tender"
+                        type="text"
+                        inputMode="decimal"
+                        placeholder={
+                          expectedPaymentMethod === 'CASH_USD'
+                            ? 'Ej. 20.00'
+                            : 'Ej. 1000.00'
+                        }
+                        value={expectedTenderInput}
+                        onChange={(e) => {
+                          invalidateIdempotencyKey();
+                          setExpectedTenderInput(e.target.value);
+                          setSubmitError(null);
+                        }}
+                        className="cge-num max-w-[160px]"
+                        autoComplete="off"
+                      />
+                      {expectedPaymentMethod === 'CASH_NIO' ? (
+                        <div className="flex flex-wrap gap-1.5">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={cart.length === 0}
+                            data-testid="quick-tender-exact"
+                            onClick={() => {
+                              invalidateIdempotencyKey();
+                              setExpectedTenderInput(cartSummary.totalNio);
+                              setSubmitError(null);
+                            }}
+                          >
+                            Exacto
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            data-testid="quick-tender-500"
+                            onClick={() => {
+                              invalidateIdempotencyKey();
+                              setExpectedTenderInput('500.00');
+                              setSubmitError(null);
+                            }}
+                          >
+                            C$ 500
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            data-testid="quick-tender-1000"
+                            onClick={() => {
+                              invalidateIdempotencyKey();
+                              setExpectedTenderInput('1000.00');
+                              setSubmitError(null);
+                            }}
+                          >
+                            C$ 1,000
+                          </Button>
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap gap-1.5">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            data-testid="quick-tender-usd-20"
+                            onClick={() => {
+                              invalidateIdempotencyKey();
+                              setExpectedTenderInput('20.00');
+                              setSubmitError(null);
+                            }}
+                          >
+                            $20
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            data-testid="quick-tender-usd-50"
+                            onClick={() => {
+                              invalidateIdempotencyKey();
+                              setExpectedTenderInput('50.00');
+                              setSubmitError(null);
+                            }}
+                          >
+                            $50
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="sm:col-span-6">
+                    {expectedPaymentPreview.status === 'change' &&
+                    expectedPaymentPreview.changeNio ? (
+                      <div
+                        data-testid="expected-change-preview"
+                        className="rounded-lg border border-[var(--status-info-border)] bg-[var(--status-info-bg)] px-3.5 py-2.5"
+                      >
+                        {expectedPaymentMethod === 'CASH_USD' &&
+                        expectedPaymentPreview.nioEquivalent ? (
+                          <p className="text-xs text-[var(--text-secondary)]">
+                            Equivale a{' '}
+                            <strong className="cge-num text-[var(--foreground)]">
+                              {formatNio(expectedPaymentPreview.nioEquivalent)}
+                            </strong>
+                          </p>
+                        ) : null}
+                        <p className="text-sm font-bold text-[var(--primary)]">
+                          Llevar cambio:{' '}
+                          <span className="cge-num">
+                            {formatNio(expectedPaymentPreview.changeNio)}
+                          </span>
+                        </p>
+                      </div>
+                    ) : expectedPaymentPreview.status === 'exact' ? (
+                      <div
+                        data-testid="expected-change-preview"
+                        className="rounded-lg border border-[var(--status-success-border)] bg-[var(--status-success-bg)] px-3.5 py-2.5 text-sm font-semibold text-[var(--status-success-text)]"
+                      >
+                        Pago exacto (sin cambio)
+                      </div>
+                    ) : expectedPaymentPreview.errorText ? (
+                      <Alert
+                        variant="danger"
+                        data-testid="expected-payment-inline-error"
+                        className="py-2 text-xs"
+                      >
+                        <AlertTriangle
+                          className="mt-0.5 h-4 w-4 shrink-0"
+                          aria-hidden="true"
+                        />
+                        <span>{expectedPaymentPreview.errorText}</span>
+                      </Alert>
+                    ) : (
+                      <p className="text-xs text-[var(--text-secondary)]">
+                        Opcional: puedes dejar el billete en blanco si el cliente aún no indica con cuánto pagará.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+
             {canAssignDelivery ? (
-              <div className="space-y-2.5">
+              <div className="space-y-2.5 border-t border-[var(--border-subtle)] pt-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h2 className="font-heading text-sm font-semibold text-[var(--foreground)]">
-                      3. Asignación inmediata de motorizado (opcional)
+                      4. Asignación inmediata de motorizado (opcional)
                     </h2>
                     <p className="text-xs text-[var(--text-secondary)]">
                       Selecciona 1 o 2 motorizados para aprobar y despachar en un solo paso, o déjalo sin selección para enviarlo al tablero.

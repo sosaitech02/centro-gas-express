@@ -172,6 +172,16 @@ export function getHumanErrorMessage(
       return 'Esta solicitud ya se está procesando. Espera unos segundos y verifica el resultado.';
     case 'IDEMPOTENCY_CONCURRENCY_CONFLICT':
       return 'Se detectó una operación simultánea. Actualiza la información e intenta de nuevo.';
+    case 'EXPECTED_TENDER_INSUFFICIENT':
+      return 'El monto con el que paga el cliente es menor al total del pedido. Verifica la cantidad ingresada.';
+    case 'TENDER_AMOUNT_NOT_APPLICABLE_FOR_POS':
+      return 'El monto de billete solo aplica para pagos en efectivo, no para pagos con tarjeta.';
+    case 'EXPECTED_PAYMENT_METHOD_REQUIRED':
+      return 'Selecciona primero la forma de pago prevista antes de indicar el monto con el que paga el cliente.';
+    case 'ACTIVE_EXCHANGE_RATE_REQUIRED':
+      return 'No hay un tipo de cambio vigente configurado para calcular el cambio en córdobas. Consulta con el Administrador General.';
+    case 'INVALID_EXPECTED_TENDER_AMOUNT':
+      return 'Ingresa un monto válido mayor a cero con hasta 2 decimales.';
     case 'VALIDATION_ERROR':
       return 'Revisa los campos del formulario; algunos datos no tienen el formato correcto.';
     default:

@@ -1,5 +1,5 @@
-import { BadRequestException } from '@nestjs/common';
-import { ParticipantRole } from '@prisma/client';
+import { BadRequestException, ConflictException } from '@nestjs/common';
+import { ParticipantRole, PaymentMethod, Prisma } from '@prisma/client';
 import {
   computeDualDeliveryDurations,
   computePerDriverActiveShare,
@@ -8,6 +8,10 @@ import {
   parseOptionalDateRange,
   type DriverCapacitySnapshot,
 } from '../src/modules/dispatch-commissions/utils/dispatch.util';
+import {
+  computeExpectedPayment,
+  parseExpectedTenderAmount,
+} from '../src/modules/orders/utils/expected-payment.util';
 
 describe('Ola 2B.1 — Utilidades puras de Despacho y Motorizados (unit)', () => {
   describe('computeDualDeliveryDurations (DEC-008)', () => {
@@ -153,6 +157,148 @@ describe('Ola 2B.1 — Utilidades puras de Despacho y Motorizados (unit)', () =>
       expect(() => parseOptionalDateRange('2026-12-20', '2026-12-10')).toThrow(
         BadRequestException,
       );
+    });
+  });
+
+  describe('computeExpectedPayment (DEC-014 / DEC-010)', () => {
+    it('calcula cambio exacto en CASH_NIO (C$ 550.00 con C$ 1,000.00 -> C$ 450.00) y pago exacto (C$ 0.00)', () => {
+      const res = computeExpectedPayment({
+        orderTotalNio: new Prisma.Decimal('550.00'),
+        expectedPaymentMethod: PaymentMethod.CASH_NIO,
+        expectedTenderAmount: '1000.00',
+      });
+      expect(res.expectedPaymentMethod).toBe(PaymentMethod.CASH_NIO);
+      expect(res.expectedTenderAmount?.toFixed(2)).toBe('1000.00');
+      expect(res.expectedExchangeRateSnapshot).toBeNull();
+      expect(res.expectedChangeNio?.toFixed(2)).toBe('450.00');
+
+      const exact = computeExpectedPayment({
+        orderTotalNio: new Prisma.Decimal('550.00'),
+        expectedPaymentMethod: PaymentMethod.CASH_NIO,
+        expectedTenderAmount: '550',
+      });
+      expect(exact.expectedTenderAmount?.toFixed(2)).toBe('550.00');
+      expect(exact.expectedChangeNio?.toFixed(2)).toBe('0.00');
+    });
+
+    it('calcula cambio en C$ para CASH_USD con snapshot de TC ($20.00 a 36.6200 = C$ 732.40 -> cambio C$ 182.40)', () => {
+      const res = computeExpectedPayment({
+        orderTotalNio: new Prisma.Decimal('550.00'),
+        expectedPaymentMethod: PaymentMethod.CASH_USD,
+        expectedTenderAmount: '20.00',
+        activeUsdToNioRate: new Prisma.Decimal('36.6200'),
+      });
+      expect(res.expectedPaymentMethod).toBe(PaymentMethod.CASH_USD);
+      expect(res.expectedTenderAmount?.toFixed(2)).toBe('20.00');
+      expect(res.expectedExchangeRateSnapshot?.toFixed(4)).toBe('36.6200');
+      expect(res.expectedChangeNio?.toFixed(2)).toBe('182.40');
+    });
+
+    it('permite omitir pago previsto o enviar CASH_NIO/CASH_USD sin billete y POS sin billete', () => {
+      const none = computeExpectedPayment({
+        orderTotalNio: new Prisma.Decimal('500.00'),
+      });
+      expect(none).toEqual({
+        expectedPaymentMethod: null,
+        expectedTenderAmount: null,
+        expectedExchangeRateSnapshot: null,
+        expectedChangeNio: null,
+      });
+
+      const cashNoBill = computeExpectedPayment({
+        orderTotalNio: new Prisma.Decimal('500.00'),
+        expectedPaymentMethod: PaymentMethod.CASH_USD,
+        expectedTenderAmount: null,
+      });
+      expect(cashNoBill.expectedPaymentMethod).toBe(PaymentMethod.CASH_USD);
+      expect(cashNoBill.expectedTenderAmount).toBeNull();
+      expect(cashNoBill.expectedExchangeRateSnapshot).toBeNull();
+      expect(cashNoBill.expectedChangeNio).toBeNull();
+
+      const pos = computeExpectedPayment({
+        orderTotalNio: new Prisma.Decimal('500.00'),
+        expectedPaymentMethod: PaymentMethod.DEBIT_POS_NIO,
+      });
+      expect(pos.expectedPaymentMethod).toBe(PaymentMethod.DEBIT_POS_NIO);
+      expect(pos.expectedTenderAmount).toBeNull();
+      expect(pos.expectedChangeNio).toBeNull();
+    });
+
+    it('rechaza monto insuficiente (EXPECTED_TENDER_INSUFFICIENT), POS con monto, monto sin método y USD sin TC activo', () => {
+      try {
+        computeExpectedPayment({
+          orderTotalNio: new Prisma.Decimal('550.00'),
+          expectedPaymentMethod: PaymentMethod.CASH_NIO,
+          expectedTenderAmount: '500.00',
+        });
+        fail('Debió rechazar monto insuficiente en NIO');
+      } catch (err) {
+        expect(err).toBeInstanceOf(BadRequestException);
+        expect((err as BadRequestException).getResponse()).toMatchObject({
+          errorCode: 'EXPECTED_TENDER_INSUFFICIENT',
+        });
+      }
+
+      try {
+        computeExpectedPayment({
+          orderTotalNio: new Prisma.Decimal('550.00'),
+          expectedPaymentMethod: PaymentMethod.CASH_USD,
+          expectedTenderAmount: '10.00',
+          activeUsdToNioRate: new Prisma.Decimal('36.6200'),
+        });
+        fail('Debió rechazar monto insuficiente en USD');
+      } catch (err) {
+        expect(err).toBeInstanceOf(BadRequestException);
+        expect((err as BadRequestException).getResponse()).toMatchObject({
+          errorCode: 'EXPECTED_TENDER_INSUFFICIENT',
+        });
+      }
+
+      try {
+        computeExpectedPayment({
+          orderTotalNio: new Prisma.Decimal('500.00'),
+          expectedPaymentMethod: PaymentMethod.DEBIT_POS_NIO,
+          expectedTenderAmount: '500.00',
+        });
+        fail('Debió rechazar POS con monto');
+      } catch (err) {
+        expect(err).toBeInstanceOf(BadRequestException);
+        expect((err as BadRequestException).getResponse()).toMatchObject({
+          errorCode: 'TENDER_AMOUNT_NOT_APPLICABLE_FOR_POS',
+        });
+      }
+
+      try {
+        computeExpectedPayment({
+          orderTotalNio: new Prisma.Decimal('500.00'),
+          expectedPaymentMethod: null,
+          expectedTenderAmount: '500.00',
+        });
+        fail('Debió rechazar monto sin método');
+      } catch (err) {
+        expect(err).toBeInstanceOf(BadRequestException);
+        expect((err as BadRequestException).getResponse()).toMatchObject({
+          errorCode: 'EXPECTED_PAYMENT_METHOD_REQUIRED',
+        });
+      }
+
+      try {
+        computeExpectedPayment({
+          orderTotalNio: new Prisma.Decimal('500.00'),
+          expectedPaymentMethod: PaymentMethod.CASH_USD,
+          expectedTenderAmount: '20.00',
+          activeUsdToNioRate: null,
+        });
+        fail('Debió rechazar CASH_USD sin TC activo');
+      } catch (err) {
+        expect(err).toBeInstanceOf(ConflictException);
+        expect((err as ConflictException).getResponse()).toMatchObject({
+          errorCode: 'ACTIVE_EXCHANGE_RATE_REQUIRED',
+        });
+      }
+
+      expect(() => parseExpectedTenderAmount('0')).toThrow(BadRequestException);
+      expect(() => parseExpectedTenderAmount('-50')).toThrow(BadRequestException);
     });
   });
 });

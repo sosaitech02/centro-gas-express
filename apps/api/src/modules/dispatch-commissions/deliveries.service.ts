@@ -11,6 +11,7 @@ import {
   DeliveryType,
   OrderStatus,
   ParticipantRole,
+  PaymentMethod,
   Prisma,
   UserRole,
 } from '@prisma/client';
@@ -74,6 +75,10 @@ const DELIVERY_SELECT = {
       status: true,
       sourceChannel: true,
       totalNio: true,
+      expectedPaymentMethod: true,
+      expectedTenderAmount: true,
+      expectedExchangeRateSnapshot: true,
+      expectedChangeNio: true,
       snapshotCustomerName: true,
       snapshotPrimaryAddress: true,
       snapshotAdditionalReferences: true,
@@ -165,6 +170,10 @@ export interface DeliveryView {
     additionalReferences: string | null;
   };
   totalNio: string;
+  expectedPaymentMethod: PaymentMethod | null;
+  expectedTenderAmount: string | null;
+  expectedExchangeRateSnapshot: string | null;
+  expectedChangeNio: string | null;
   cylinderLoad: number;
   items: Array<{
     id: string;
@@ -1334,6 +1343,16 @@ export class DeliveriesService {
         additionalReferences: row.order.snapshotAdditionalReferences,
       },
       totalNio: row.order.totalNio.toFixed(2),
+      expectedPaymentMethod: row.order.expectedPaymentMethod,
+      expectedTenderAmount: row.order.expectedTenderAmount
+        ? row.order.expectedTenderAmount.toFixed(2)
+        : null,
+      expectedExchangeRateSnapshot: row.order.expectedExchangeRateSnapshot
+        ? row.order.expectedExchangeRateSnapshot.toFixed(4)
+        : null,
+      expectedChangeNio: row.order.expectedChangeNio
+        ? row.order.expectedChangeNio.toFixed(2)
+        : null,
       cylinderLoad,
       items: row.order.items.map((item) => ({
         id: item.id,

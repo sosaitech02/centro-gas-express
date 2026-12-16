@@ -1,6 +1,7 @@
 import {
   OrderSourceChannel,
   OrderStatus,
+  PaymentMethod,
   PhoneType,
   SaleMode,
 } from '@prisma/client';
@@ -40,6 +41,16 @@ const trimOptionalString = ({ value }: { value: unknown }) => {
   if (typeof value !== 'string') return value;
   const trimmed = value.trim();
   return trimmed.length === 0 ? undefined : trimmed;
+};
+
+const normalizeNullableDecimalInput = ({ value }: { value: unknown }) => {
+  if (value === undefined || value === null) return value;
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? String(value) : value;
+  }
+  if (typeof value !== 'string') return value;
+  const trimmed = value.trim();
+  return trimmed.length === 0 ? null : trimmed;
 };
 
 export class OrderItemInputDto {
@@ -209,6 +220,22 @@ export class CreateOrderDto {
   @IsString({ message: 'locationAlias debe ser texto.' })
   @MaxLength(120, { message: 'locationAlias no puede exceder 120 caracteres.' })
   locationAlias?: string | null;
+
+  @IsOptional()
+  @IsEnum(PaymentMethod, {
+    message:
+      'expectedPaymentMethod debe ser CASH_NIO, CASH_USD, DEBIT_POS_NIO o DEBIT_POS_USD.',
+  })
+  expectedPaymentMethod?: PaymentMethod | null;
+
+  @IsOptional()
+  @Transform(normalizeNullableDecimalInput)
+  @IsString({ message: 'expectedTenderAmount debe ser un monto decimal válido.' })
+  @Matches(/^\d{1,10}(\.\d{1,2})?$/, {
+    message:
+      'expectedTenderAmount debe ser un número decimal positivo con hasta 2 decimales.',
+  })
+  expectedTenderAmount?: string | null;
 }
 
 export class UpdateDraftOrderDto {
@@ -221,6 +248,22 @@ export class UpdateDraftOrderDto {
     message: 'sourceChannel debe ser PHONE, COUNTER u OTHER.',
   })
   sourceChannel?: OrderSourceChannel;
+
+  @IsOptional()
+  @IsEnum(PaymentMethod, {
+    message:
+      'expectedPaymentMethod debe ser CASH_NIO, CASH_USD, DEBIT_POS_NIO o DEBIT_POS_USD.',
+  })
+  expectedPaymentMethod?: PaymentMethod | null;
+
+  @IsOptional()
+  @Transform(normalizeNullableDecimalInput)
+  @IsString({ message: 'expectedTenderAmount debe ser un monto decimal válido.' })
+  @Matches(/^\d{1,10}(\.\d{1,2})?$/, {
+    message:
+      'expectedTenderAmount debe ser un número decimal positivo con hasta 2 decimales.',
+  })
+  expectedTenderAmount?: string | null;
 }
 
 export class ApproveOrderDto {

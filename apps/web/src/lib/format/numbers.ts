@@ -142,3 +142,42 @@ export function sumNioAmounts(amounts: string[]): string {
   }
   return centsToNioString(total);
 }
+
+/** Monto USD con prefijo $, separador de miles y 2 decimales ($20.00). */
+export function formatUsd(amount: string): string {
+  const [intPart, frac] = formatFixed(amount, 2).split('.');
+  return `$${groupThousands(intPart)}.${frac}`;
+}
+
+/** Resta exacta de dos montos con 2 decimales (a - b) en centavos BigInt. */
+export function subtractDecimalAmounts(a: string, b: string): string {
+  return centsToNioString(nioToCents(a) - nioToCents(b));
+}
+
+/** Devuelve true si `a >= b` comparando en centavos exactos (sin punto flotante). */
+export function isDecimalGreaterOrEqual(a: string, b: string): boolean {
+  return nioToCents(a) >= nioToCents(b);
+}
+
+/**
+ * Convierte un monto USD (2 decimales) a NIO (2 decimales) usando tipo de cambio a 4 decimales
+ * con redondeo exacto mitad hacia arriba (ROUND_HALF_UP), igual que Prisma.Decimal en el servidor.
+ */
+export function convertUsdToNioExact(
+  usdAmount: string,
+  exchangeRate4: string,
+): string | null {
+  const cleanUsd = parseNioAmountInput(usdAmount);
+  if (!cleanUsd) return null;
+  const cleanRate = formatFixed(exchangeRate4, 4);
+  if (!/^\d+\.\d{4}$/.test(cleanRate)) return null;
+
+  const usdCents = nioToCents(cleanUsd); // escala 10^2
+  const [rInt, rFrac] = cleanRate.split('.');
+  const rateScaled = BigInt(rInt) * 10000n + BigInt(rFrac); // escala 10^4
+  const productScaled6 = usdCents * rateScaled; // escala 10^6
+  // Redondeo ROUND_HALF_UP de 10^6 a 10^2 (divisor 10000n, mitad 5000n)
+  const nioCents = (productScaled6 + 5000n) / 10000n;
+  return centsToNioString(nioCents);
+}
+

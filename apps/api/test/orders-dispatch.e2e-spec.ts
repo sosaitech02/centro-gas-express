@@ -7,6 +7,7 @@ import {
   OrderSourceChannel,
   OrderStatus,
   ParticipantRole,
+  PaymentMethod,
   Prisma,
   SaleMode,
 } from '@prisma/client';
@@ -1137,5 +1138,307 @@ describe('Ola 2B.1 — OrdersModule y Despacho Operativo / Motorizado (PostgreSQ
 
     expect(delReplay.headers['idempotency-replayed']).toBe('true');
     expect(delReplay.body.data.id).toBe(delFirst.body.data.id);
+  });
+
+  // =========================================================================
+  // 4. DEC-014 — PAGO PREVISTO Y CÁLCULO DE CAMBIO PARA DESPACHO DE MOTORIZADOS
+  // =========================================================================
+
+  it('4.1 DEC-014: CASH_NIO, CASH_USD (con snapshot TC y cambio en C$), DEBIT_POS_NIO, validaciones 400, PATCH borrador, visibilidad DRIVER, idempotencia y cero escrituras en Caja', async () => {
+    const tropigas25 = await prisma.product.findFirstOrThrow({
+      where: { establishmentId: sutiabaId, sku: 'GAS-TG-25', isActive: true },
+      select: { id: true },
+    });
+    const gasTg25Id = tropigas25.id;
+
+    const paymentsBefore = await prisma.payment.count();
+    const cashSessionsBefore = await prisma.cashSession.count();
+    const cashMovementsBefore = await prisma.cashMovement.count();
+
+    // 1) Pedido sin pago previsto (retrocompatibilidad -> 4 campos en null)
+    const noPayRes = await request(app.getHttpServer())
+      .post('/api/v1/orders')
+      .set('Authorization', `Bearer ${accountingToken}`)
+      .set('X-Establishment-Id', sutiabaId)
+      .set('Idempotency-Key', `dec014-none-${RUN}`)
+      .send({
+        customerId: existingCustomerId,
+        locationId: existingLocationId,
+        items: [
+          {
+            productId: gasTg25Id,
+            fulfillmentMode: SaleMode.EXCHANGE,
+            quantity: 1,
+          },
+        ],
+      })
+      .expect(201);
+
+    expect(noPayRes.body.data.expectedPaymentMethod).toBeNull();
+    expect(noPayRes.body.data.expectedTenderAmount).toBeNull();
+    expect(noPayRes.body.data.expectedExchangeRateSnapshot).toBeNull();
+    expect(noPayRes.body.data.expectedChangeNio).toBeNull();
+
+    // 2) PATCH borrador PENDING_APPROVAL permite agregar y limpiar pago previsto recalculando contra totalNio (C$ 500.00)
+    const patchDraft = await request(app.getHttpServer())
+      .patch(`/api/v1/orders/${noPayRes.body.data.id as string}`)
+      .set('Authorization', `Bearer ${accountingToken}`)
+      .set('X-Establishment-Id', sutiabaId)
+      .send({
+        expectedPaymentMethod: PaymentMethod.CASH_NIO,
+        expectedTenderAmount: '1000.00',
+      })
+      .expect(200);
+
+    expect(patchDraft.body.data.expectedPaymentMethod).toBe(PaymentMethod.CASH_NIO);
+    expect(patchDraft.body.data.expectedTenderAmount).toBe('1000.00');
+    expect(patchDraft.body.data.expectedChangeNio).toBe('500.00');
+
+    const patchClear = await request(app.getHttpServer())
+      .patch(`/api/v1/orders/${noPayRes.body.data.id as string}`)
+      .set('Authorization', `Bearer ${accountingToken}`)
+      .set('X-Establishment-Id', sutiabaId)
+      .send({
+        expectedPaymentMethod: null,
+      })
+      .expect(200);
+
+    expect(patchClear.body.data.expectedPaymentMethod).toBeNull();
+    expect(patchClear.body.data.expectedTenderAmount).toBeNull();
+    expect(patchClear.body.data.expectedChangeNio).toBeNull();
+
+    // 3) Validaciones 400 (monto insuficiente, POS con monto, monto sin método)
+    const insufficientRes = await request(app.getHttpServer())
+      .post('/api/v1/orders')
+      .set('Authorization', `Bearer ${accountingToken}`)
+      .set('X-Establishment-Id', sutiabaId)
+      .send({
+        customerId: existingCustomerId,
+        locationId: existingLocationId,
+        items: [
+          {
+            productId: gasTg25Id,
+            fulfillmentMode: SaleMode.EXCHANGE,
+            quantity: 1,
+          },
+        ],
+        expectedPaymentMethod: PaymentMethod.CASH_NIO,
+        expectedTenderAmount: '400.00',
+      })
+      .expect(400);
+    expect(insufficientRes.body.errorCode).toBe('EXPECTED_TENDER_INSUFFICIENT');
+
+    const posTenderRes = await request(app.getHttpServer())
+      .post('/api/v1/orders')
+      .set('Authorization', `Bearer ${accountingToken}`)
+      .set('X-Establishment-Id', sutiabaId)
+      .send({
+        customerId: existingCustomerId,
+        locationId: existingLocationId,
+        items: [
+          {
+            productId: gasTg25Id,
+            fulfillmentMode: SaleMode.EXCHANGE,
+            quantity: 1,
+          },
+        ],
+        expectedPaymentMethod: PaymentMethod.DEBIT_POS_NIO,
+        expectedTenderAmount: '500.00',
+      })
+      .expect(400);
+    expect(posTenderRes.body.errorCode).toBe('TENDER_AMOUNT_NOT_APPLICABLE_FOR_POS');
+
+    const noMethodTenderRes = await request(app.getHttpServer())
+      .post('/api/v1/orders')
+      .set('Authorization', `Bearer ${accountingToken}`)
+      .set('X-Establishment-Id', sutiabaId)
+      .send({
+        customerId: existingCustomerId,
+        locationId: existingLocationId,
+        items: [
+          {
+            productId: gasTg25Id,
+            fulfillmentMode: SaleMode.EXCHANGE,
+            quantity: 1,
+          },
+        ],
+        expectedTenderAmount: '1000.00',
+      })
+      .expect(400);
+    expect(noMethodTenderRes.body.errorCode).toBe('EXPECTED_PAYMENT_METHOD_REQUIRED');
+
+    // 4) Pedido con CASH_NIO (C$ 500.00 con C$ 1,000.00 -> cambio C$ 500.00) + asignación + idempotencia DEC-013
+    const cashNioKey = `dec014-cash-nio-${RUN}`;
+    const cashNioPayload = {
+      customerId: existingCustomerId,
+      locationId: existingLocationId,
+      items: [
+        {
+          productId: gasTg25Id,
+          fulfillmentMode: SaleMode.EXCHANGE,
+          quantity: 1,
+        },
+      ],
+      expectedPaymentMethod: PaymentMethod.CASH_NIO,
+      expectedTenderAmount: '1000.00',
+      assignDriverIds: [driver1Id],
+      confirmCapacityOverride: true,
+    };
+
+    const cashNioRes = await request(app.getHttpServer())
+      .post('/api/v1/orders')
+      .set('Authorization', `Bearer ${accountingToken}`)
+      .set('X-Establishment-Id', sutiabaId)
+      .set('Idempotency-Key', cashNioKey)
+      .send(cashNioPayload)
+      .expect(201);
+
+    expect(cashNioRes.body.data.totalNio).toBe('500.00');
+    expect(cashNioRes.body.data.expectedPaymentMethod).toBe(PaymentMethod.CASH_NIO);
+    expect(cashNioRes.body.data.expectedTenderAmount).toBe('1000.00');
+    expect(cashNioRes.body.data.expectedExchangeRateSnapshot).toBeNull();
+    expect(cashNioRes.body.data.expectedChangeNio).toBe('500.00');
+
+    // Replay idempotente con misma clave y mismo payload -> 200
+    const cashNioReplay = await request(app.getHttpServer())
+      .post('/api/v1/orders')
+      .set('Authorization', `Bearer ${accountingToken}`)
+      .set('X-Establishment-Id', sutiabaId)
+      .set('Idempotency-Key', cashNioKey)
+      .send(cashNioPayload)
+      .expect(200);
+    expect(cashNioReplay.headers['idempotency-replayed']).toBe('true');
+    expect(cashNioReplay.body.data.id).toBe(cashNioRes.body.data.id);
+
+    // Misma Idempotency-Key cambiando expectedTenderAmount -> 409
+    const cashNioMismatch = await request(app.getHttpServer())
+      .post('/api/v1/orders')
+      .set('Authorization', `Bearer ${accountingToken}`)
+      .set('X-Establishment-Id', sutiabaId)
+      .set('Idempotency-Key', cashNioKey)
+      .send({ ...cashNioPayload, expectedTenderAmount: '600.00' })
+      .expect(409);
+    expect(cashNioMismatch.body.errorCode).toBe(
+      'IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_PAYLOAD',
+    );
+
+    const cashNioOrderId = cashNioRes.body.data.id as string;
+    const cashNioDeliveryId = cashNioRes.body.data.activeDelivery.id as string;
+
+    // 5) Pedido con CASH_USD ($20.00 a TC vigente 36.6200 = C$ 732.40 para total C$ 500.00 -> cambio C$ 232.40)
+    const cashUsdRes = await request(app.getHttpServer())
+      .post('/api/v1/orders')
+      .set('Authorization', `Bearer ${accountingToken}`)
+      .set('X-Establishment-Id', sutiabaId)
+      .set('Idempotency-Key', `dec014-cash-usd-${RUN}`)
+      .send({
+        customerId: existingCustomerId,
+        locationId: existingLocationId,
+        items: [
+          {
+            productId: gasTg25Id,
+            fulfillmentMode: SaleMode.EXCHANGE,
+            quantity: 1,
+          },
+        ],
+        expectedPaymentMethod: PaymentMethod.CASH_USD,
+        expectedTenderAmount: '20.00',
+      })
+      .expect(201);
+
+    expect(cashUsdRes.body.data.expectedPaymentMethod).toBe(PaymentMethod.CASH_USD);
+    expect(cashUsdRes.body.data.expectedTenderAmount).toBe('20.00');
+    expect(cashUsdRes.body.data.expectedExchangeRateSnapshot).toBe('36.6200');
+    expect(cashUsdRes.body.data.expectedChangeNio).toBe('232.40');
+
+    // 6) Pedido con DEBIT_POS_NIO (sin tender ni cambio)
+    const posRes = await request(app.getHttpServer())
+      .post('/api/v1/orders')
+      .set('Authorization', `Bearer ${accountingToken}`)
+      .set('X-Establishment-Id', sutiabaId)
+      .set('Idempotency-Key', `dec014-pos-nio-${RUN}`)
+      .send({
+        customerId: existingCustomerId,
+        locationId: existingLocationId,
+        items: [
+          {
+            productId: gasTg25Id,
+            fulfillmentMode: SaleMode.EXCHANGE,
+            quantity: 1,
+          },
+        ],
+        expectedPaymentMethod: PaymentMethod.DEBIT_POS_NIO,
+      })
+      .expect(201);
+
+    expect(posRes.body.data.expectedPaymentMethod).toBe(PaymentMethod.DEBIT_POS_NIO);
+    expect(posRes.body.data.expectedTenderAmount).toBeNull();
+    expect(posRes.body.data.expectedExchangeRateSnapshot).toBeNull();
+    expect(posRes.body.data.expectedChangeNio).toBeNull();
+
+    // 7) Visibilidad en GET /orders, GET /orders/:id, GET /deliveries/my y GET /deliveries/:id
+    const listOrdersRes = await request(app.getHttpServer())
+      .get('/api/v1/orders?limit=50')
+      .set('Authorization', `Bearer ${accountingToken}`)
+      .set('X-Establishment-Id', sutiabaId)
+      .expect(200);
+    const listedCashOrder = (
+      listOrdersRes.body.data as Array<{
+        id: string;
+        expectedPaymentMethod: string | null;
+        expectedChangeNio: string | null;
+      }>
+    ).find((o) => o.id === cashNioOrderId);
+    expect(listedCashOrder?.expectedPaymentMethod).toBe(PaymentMethod.CASH_NIO);
+    expect(listedCashOrder?.expectedChangeNio).toBe('500.00');
+
+    const detailOrderRes = await request(app.getHttpServer())
+      .get(`/api/v1/orders/${cashUsdRes.body.data.id as string}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('X-Establishment-Id', sutiabaId)
+      .expect(200);
+    expect(detailOrderRes.body.data.expectedExchangeRateSnapshot).toBe('36.6200');
+    expect(detailOrderRes.body.data.expectedChangeNio).toBe('232.40');
+
+    // DRIVER asignado ve pago previsto/cambio en /deliveries/my y /deliveries/:id
+    const myDelivRes = await request(app.getHttpServer())
+      .get('/api/v1/deliveries/my?scope=active')
+      .set('Authorization', `Bearer ${driver1Token}`)
+      .set('X-Establishment-Id', sutiabaId)
+      .expect(200);
+    const myCashDeliv = (
+      myDelivRes.body.data as Array<{
+        id: string;
+        expectedPaymentMethod: string | null;
+        expectedTenderAmount: string | null;
+        expectedChangeNio: string | null;
+      }>
+    ).find((d) => d.id === cashNioDeliveryId);
+    expect(myCashDeliv?.expectedPaymentMethod).toBe(PaymentMethod.CASH_NIO);
+    expect(myCashDeliv?.expectedTenderAmount).toBe('1000.00');
+    expect(myCashDeliv?.expectedChangeNio).toBe('500.00');
+
+    const delivDetailRes = await request(app.getHttpServer())
+      .get(`/api/v1/deliveries/${cashNioDeliveryId}`)
+      .set('Authorization', `Bearer ${driver1Token}`)
+      .set('X-Establishment-Id', sutiabaId)
+      .expect(200);
+    expect(delivDetailRes.body.data.expectedPaymentMethod).toBe(
+      PaymentMethod.CASH_NIO,
+    );
+    expect(delivDetailRes.body.data.expectedTenderAmount).toBe('1000.00');
+    expect(delivDetailRes.body.data.expectedChangeNio).toBe('500.00');
+
+    // DRIVER ajeno sigue bloqueado 403
+    await request(app.getHttpServer())
+      .get(`/api/v1/deliveries/${cashNioDeliveryId}`)
+      .set('Authorization', `Bearer ${driver2Token}`)
+      .set('X-Establishment-Id', sutiabaId)
+      .expect(403);
+
+    // 8) Frontera estricta Ola 3B: 0 escrituras en payments, cash_sessions ni cash_movements
+    expect(await prisma.payment.count()).toBe(paymentsBefore);
+    expect(await prisma.cashSession.count()).toBe(cashSessionsBefore);
+    expect(await prisma.cashMovement.count()).toBe(cashMovementsBefore);
   });
 });

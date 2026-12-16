@@ -31,15 +31,22 @@ import {
   formatDurationSeconds,
   formatOperationalDateTime,
 } from '@/lib/format/dates';
-import { formatNio, formatWeightAsPercent } from '@/lib/format/numbers';
+import {
+  formatExchangeRate,
+  formatNio,
+  formatWeightAsPercent,
+} from '@/lib/format/numbers';
 import { cn } from '@/lib/utils';
 import {
   CylinderBrandChip,
   DeliveryStatusBadge,
+  formatExpectedTenderAmount,
   getStatusLabelByCode,
+  isPosPaymentMethod,
   ORDER_CHANNEL_LABELS,
   OrderStatusBadge,
   PARTICIPANT_ROLE_LABELS,
+  PAYMENT_METHOD_LABELS,
   SALE_MODE_LABELS,
   sortOrderStatusHistory,
 } from './order-presentation';
@@ -471,6 +478,102 @@ export function OrderDetailView({ orderId }: { orderId: string }) {
               </tfoot>
             </table>
           </div>
+        </CardContent>
+      </Card>
+
+      {/* Forma de pago prevista para despacho */}
+      <Card data-testid="detail-expected-payment-card">
+        <CardHeader className="p-4 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Banknote
+                className="h-4 w-4 text-[var(--primary)]"
+                aria-hidden="true"
+              />
+              <CardTitle className="text-base">
+                Forma de pago prevista (para despacho)
+              </CardTitle>
+            </div>
+            {order.expectedPaymentMethod ? (
+              <span className="text-xs font-semibold text-[var(--primary)]">
+                {PAYMENT_METHOD_LABELS[order.expectedPaymentMethod]}
+              </span>
+            ) : null}
+          </div>
+        </CardHeader>
+        <CardContent className="p-4 sm:p-5">
+          {!order.expectedPaymentMethod ? (
+            <p className="text-sm text-[var(--text-secondary)]">
+              No se especificó forma de pago prevista al registrar este pedido.
+            </p>
+          ) : isPosPaymentMethod(order.expectedPaymentMethod) ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--status-info-border)] bg-[var(--status-info-bg)] p-3.5 text-sm">
+              <div>
+                <p className="font-semibold text-[var(--status-info-text)]">
+                  Llevar datáfono POS
+                </p>
+                <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                  Método previsto:{' '}
+                  <strong className="text-[var(--foreground)]">
+                    {PAYMENT_METHOD_LABELS[order.expectedPaymentMethod]}
+                  </strong>
+                </p>
+              </div>
+              <span className="cge-num text-base font-bold text-[var(--foreground)]">
+                Total: {formatNio(order.totalNio)}
+              </span>
+            </div>
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-3">
+                <p className="text-xs font-medium text-[var(--text-secondary)]">
+                  Cliente paga con
+                </p>
+                <p className="cge-num mt-1 text-base font-bold text-[var(--foreground)]">
+                  {formatExpectedTenderAmount(
+                    order.expectedPaymentMethod,
+                    order.expectedTenderAmount,
+                  ) ?? 'Sin monto especificado'}
+                </p>
+              </div>
+
+              {order.expectedExchangeRateSnapshot ? (
+                <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-3">
+                  <p className="text-xs font-medium text-[var(--text-secondary)]">
+                    Tipo de cambio aplicado
+                  </p>
+                  <p className="cge-num mt-1 text-base font-bold text-[var(--foreground)]">
+                    {formatExchangeRate(order.expectedExchangeRateSnapshot)}
+                  </p>
+                </div>
+              ) : (
+                <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-3">
+                  <p className="text-xs font-medium text-[var(--text-secondary)]">
+                    Total del pedido
+                  </p>
+                  <p className="cge-num mt-1 text-base font-bold text-[var(--foreground)]">
+                    {formatNio(order.totalNio)}
+                  </p>
+                </div>
+              )}
+
+              <div className="rounded-lg border border-[var(--status-info-border)] bg-[var(--status-info-bg)] p-3">
+                <p className="text-xs font-medium text-[var(--status-info-text)]">
+                  Cambio a entregar (C$)
+                </p>
+                <p
+                  data-testid="detail-expected-change"
+                  className="cge-num mt-1 text-base font-bold text-[var(--primary)]"
+                >
+                  {order.expectedChangeNio === null
+                    ? 'Por confirmar'
+                    : order.expectedChangeNio === '0.00'
+                      ? 'Pago exacto (C$ 0.00)'
+                      : formatNio(order.expectedChangeNio)}
+                </p>
+              </div>
+            </div>
+          )}
         </CardContent>
       </Card>
 

@@ -39,6 +39,7 @@ import { formatNio } from '@/lib/format/numbers';
 import { cn } from '@/lib/utils';
 import {
   CylinderBrandChip,
+  getExpectedPaymentDispatchSummary,
   ORDER_CHANNEL_LABELS,
   ORDER_STATUS_META,
   OrderStatusBadge,
@@ -548,6 +549,31 @@ export function OrdersDispatchView() {
                         <p className="cge-num mt-0.5 text-[11px] text-[var(--muted-foreground)]">
                           {order.cylinderLoad} cil.
                         </p>
+                        {(() => {
+                          const pay = getExpectedPaymentDispatchSummary(order);
+                          if (!pay) return null;
+                          return (
+                            <p
+                              title={
+                                pay.tenderLabel
+                                  ? `Paga con ${pay.tenderLabel}`
+                                  : undefined
+                              }
+                              className={cn(
+                                'mt-1 text-[11px] font-semibold whitespace-nowrap',
+                                pay.kind === 'change'
+                                  ? 'cge-num text-[var(--primary)]'
+                                  : pay.kind === 'pos'
+                                    ? 'text-[var(--status-info-text)]'
+                                    : pay.kind === 'exact'
+                                      ? 'text-[var(--status-success-text)]'
+                                      : 'text-[var(--text-secondary)]',
+                              )}
+                            >
+                              {pay.shortLabel}
+                            </p>
+                          );
+                        })()}
                       </td>
 
                       <td className="px-4 py-3.5">

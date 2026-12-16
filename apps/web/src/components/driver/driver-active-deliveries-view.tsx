@@ -13,6 +13,7 @@ import {
 import {
   CylinderBrandChip,
   DeliveryStatusBadge,
+  getExpectedPaymentDispatchSummary,
   SALE_MODE_LABELS,
 } from '@/components/orders/order-presentation';
 import { Alert } from '@/components/ui/alert';
@@ -232,15 +233,36 @@ export function DriverActiveDeliveriesView() {
                   </div>
                 </div>
 
-                {/* Pie táctil con monto y apertura de entrega */}
+                {/* Pie táctil con monto, cambio/POS previsto y apertura de entrega */}
                 <div className="flex items-center justify-between gap-3 border-t border-[var(--border-subtle)] pt-3">
-                  <div>
+                  <div className="min-w-0">
                     <span className="block text-[11px] font-medium uppercase text-[var(--muted-foreground)]">
-                      Monto del pedido
+                      Monto a cobrar
                     </span>
                     <span className="cge-num text-base font-bold text-[var(--foreground)]">
                       {formatNio(delivery.totalNio)}
                     </span>
+                    {(() => {
+                      const pay = getExpectedPaymentDispatchSummary(delivery);
+                      if (!pay) return null;
+                      return (
+                        <p
+                          data-testid={`driver-card-payment-hint-${delivery.orderNumber}`}
+                          className={cn(
+                            'mt-0.5 text-xs font-bold',
+                            pay.kind === 'change'
+                              ? 'cge-num text-[var(--primary)]'
+                              : pay.kind === 'pos'
+                                ? 'text-[var(--status-info-text)]'
+                                : pay.kind === 'exact'
+                                  ? 'text-[var(--status-success-text)]'
+                                  : 'text-[var(--text-secondary)]',
+                          )}
+                        >
+                          {pay.shortLabel}
+                        </p>
+                      );
+                    })()}
                   </div>
                   <Link
                     href={`/driver/deliveries/${delivery.id}`}

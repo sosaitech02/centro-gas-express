@@ -197,6 +197,60 @@ async function main() {
     detail: `enum=${enumOk ? 'idempotency_status(IN_PROGRESS,COMPLETED)' : 'INVÁLIDO'}, columnas=${columnSignatures.length}/${expectedColumns.length} (${columnsOk ? 'OK' : 'DIFERENCIA'}), índices=${idempotencyIndexes.length}/3, FK=${fkNames.length}/${expectedFks.length} [${fkNames.join(', ')}], CHECK=${checkNames.length}/${expectedChecks.length} [${checkNames.join(', ')}]`,
   });
 
+  // Verify DEC-014 additive columns & CHECK constraints on orders (41 tables unchanged)
+  const orderDec014Cols = await prisma.$queryRaw<
+    Array<{
+      column_name: string;
+      type_name: string;
+      is_nullable: string;
+    }>
+  >`
+    SELECT column_name,
+           CASE WHEN data_type = 'USER-DEFINED' THEN udt_name ELSE data_type END AS type_name,
+           is_nullable
+    FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND table_name = 'orders'
+      AND column_name IN (
+        'expected_payment_method',
+        'expected_tender_amount',
+        'expected_exchange_rate_snapshot',
+        'expected_change_nio'
+      )
+    ORDER BY column_name;
+  `;
+  const expectedOrderDec014Cols = [
+    'expected_change_nio:numeric:YES',
+    'expected_exchange_rate_snapshot:numeric:YES',
+    'expected_payment_method:PaymentMethod:YES',
+    'expected_tender_amount:numeric:YES',
+  ];
+  const orderDec014ColSigs = orderDec014Cols.map(
+    (c) => `${c.column_name}:${c.type_name}:${c.is_nullable}`,
+  );
+  const orderDec014Checks = await prisma.$queryRaw<Array<{ conname: string }>>`
+    SELECT c.conname
+    FROM pg_constraint c
+    JOIN pg_class t ON t.oid = c.conrelid
+    WHERE t.relname = 'orders'
+      AND c.contype = 'c'
+      AND c.conname IN (
+        'chk_orders_expected_tender_amount_non_negative',
+        'chk_orders_expected_exchange_rate_positive',
+        'chk_orders_expected_change_nio_non_negative'
+      )
+    ORDER BY c.conname;
+  `;
+  const orderDec014ColsOk =
+    orderDec014ColSigs.length === expectedOrderDec014Cols.length &&
+    expectedOrderDec014Cols.every((c) => orderDec014ColSigs.includes(c));
+  const orderDec014ChecksOk = orderDec014Checks.length === 3;
+  results.push({
+    name: 'Columnas aditivas y CHECK en orders (DEC-014 — 41 tablas intactas)',
+    status: orderDec014ColsOk && orderDec014ChecksOk ? 'PASS' : 'FAIL',
+    detail: `columnas=${orderDec014ColSigs.length}/4 [${orderDec014ColSigs.join(', ')}], CHECK=${orderDec014Checks.length}/3 [${orderDec014Checks.map((c) => c.conname).join(', ')}]`,
+  });
+
   // 3. Negative Test: Cross-establishment isolation via composite FK (DEC-006)
   const sutiaba = await prisma.establishment.findUniqueOrThrow({ where: { code: 'CGE-SUTIABA' } });
   const admin = await prisma.user.findUniqueOrThrow({ where: { username: 'admin.sutiaba' } });

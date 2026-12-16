@@ -695,6 +695,10 @@ model Order {
   status                       OrderStatus        @default(PENDING_APPROVAL)
   saleConfirmedAt              DateTime?          @map("sale_confirmed_at") @db.Timestamptz(3)
   totalNio                     Decimal            @map("total_nio") @db.Decimal(12, 2)
+  expectedPaymentMethod        PaymentMethod?     @map("expected_payment_method")
+  expectedTenderAmount         Decimal?           @map("expected_tender_amount") @db.Decimal(12, 2)
+  expectedExchangeRateSnapshot Decimal?           @map("expected_exchange_rate_snapshot") @db.Decimal(10, 4)
+  expectedChangeNio            Decimal?           @map("expected_change_nio") @db.Decimal(12, 2)
   approvedByUserId             String?            @map("approved_by_user_id") @db.Uuid
   approvedAt                   DateTime?          @map("approved_at") @db.Timestamptz(3)
   assignedAt                   DateTime?          @map("assigned_at") @db.Timestamptz(3)

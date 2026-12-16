@@ -11,6 +11,7 @@ import {
   LocationStatus,
   OrderSourceChannel,
   OrderStatus,
+  PaymentMethod,
   Prisma,
   SaleMode,
   UserRole,
@@ -35,6 +36,7 @@ import type {
   ListOrdersQueryDto,
   UpdateDraftOrderDto,
 } from './dto/order.dto';
+import { computeExpectedPayment } from './utils/expected-payment.util';
 
 export interface OrdersRequestMeta {
   requestId: string;
@@ -55,6 +57,10 @@ const ORDER_DETAIL_SELECT = {
   status: true,
   saleConfirmedAt: true,
   totalNio: true,
+  expectedPaymentMethod: true,
+  expectedTenderAmount: true,
+  expectedExchangeRateSnapshot: true,
+  expectedChangeNio: true,
   approvedByUserId: true,
   approvedAt: true,
   assignedAt: true,
@@ -184,6 +190,10 @@ export interface OrderDetailView {
   status: OrderStatus;
   sourceChannel: OrderSourceChannel;
   totalNio: string;
+  expectedPaymentMethod: PaymentMethod | null;
+  expectedTenderAmount: string | null;
+  expectedExchangeRateSnapshot: string | null;
+  expectedChangeNio: string | null;
   cylinderLoad: number;
   customerId: string;
   locationId: string;
@@ -606,6 +616,8 @@ export class OrdersService {
         confirmCapacityOverride: dto.confirmCapacityOverride === true,
         locationRole: dto.locationRole ?? null,
         locationAlias: dto.locationAlias ?? null,
+        expectedPaymentMethod: dto.expectedPaymentMethod ?? null,
+        expectedTenderAmount: dto.expectedTenderAmount ?? null,
       },
       responseStatus: 201,
       resourceType: 'order',
@@ -829,6 +841,33 @@ export class OrdersService {
           });
         }
 
+        // 4.1 Calcular y validar pago previsto y cambio exacto en servidor (DEC-014)
+        let activeUsdToNioRate: Prisma.Decimal | null = null;
+        if (
+          dto.expectedPaymentMethod === PaymentMethod.CASH_USD &&
+          dto.expectedTenderAmount !== undefined &&
+          dto.expectedTenderAmount !== null
+        ) {
+          const activeRate = await tx.exchangeRate.findFirst({
+            where: {
+              establishmentId,
+              fromCurrency: 'USD',
+              toCurrency: 'NIO',
+              effectiveTo: null,
+            },
+            orderBy: { effectiveFrom: 'desc' },
+            select: { rate: true },
+          });
+          activeUsdToNioRate = activeRate?.rate ?? null;
+        }
+
+        const expectedPayment = computeExpectedPayment({
+          orderTotalNio: orderTotal,
+          expectedPaymentMethod: dto.expectedPaymentMethod ?? null,
+          expectedTenderAmount: dto.expectedTenderAmount ?? null,
+          activeUsdToNioRate,
+        });
+
         // 5. Numeración secuencial libre de carreras por establecimiento
         const orderNumber = await this.generateNextOrderNumber(tx, establishmentId);
         const now = new Date();
@@ -850,6 +889,11 @@ export class OrdersService {
             sourceChannel: dto.sourceChannel ?? OrderSourceChannel.PHONE,
             status: initialStatus,
             totalNio: orderTotal,
+            expectedPaymentMethod: expectedPayment.expectedPaymentMethod,
+            expectedTenderAmount: expectedPayment.expectedTenderAmount,
+            expectedExchangeRateSnapshot:
+              expectedPayment.expectedExchangeRateSnapshot,
+            expectedChangeNio: expectedPayment.expectedChangeNio,
             approvedByUserId: shouldAutoApprove ? actor.id : null,
             approvedAt: shouldAutoApprove ? now : null,
             createdByUserId: actor.id,
@@ -908,6 +952,17 @@ export class OrdersService {
               sourceChannel: dto.sourceChannel ?? OrderSourceChannel.PHONE,
               initialStatus,
               totalNio: orderTotal.toFixed(2),
+              expectedPaymentMethod: expectedPayment.expectedPaymentMethod,
+              expectedTenderAmount: expectedPayment.expectedTenderAmount
+                ? expectedPayment.expectedTenderAmount.toFixed(2)
+                : null,
+              expectedExchangeRateSnapshot:
+                expectedPayment.expectedExchangeRateSnapshot
+                  ? expectedPayment.expectedExchangeRateSnapshot.toFixed(4)
+                  : null,
+              expectedChangeNio: expectedPayment.expectedChangeNio
+                ? expectedPayment.expectedChangeNio.toFixed(2)
+                : null,
               itemsCount: preparedItems.length,
             },
             metadata: {
@@ -965,7 +1020,12 @@ export class OrdersService {
     dto: UpdateDraftOrderDto,
     meta: OrdersRequestMeta,
   ): Promise<{ data: OrderDetailView }> {
-    if (dto.locationId === undefined && dto.sourceChannel === undefined) {
+    if (
+      dto.locationId === undefined &&
+      dto.sourceChannel === undefined &&
+      dto.expectedPaymentMethod === undefined &&
+      dto.expectedTenderAmount === undefined
+    ) {
       throw new BadRequestException({
         errorCode: 'EMPTY_UPDATE_PAYLOAD',
         message: 'Debes enviar al menos un campo válido para actualizar el borrador.',
@@ -996,6 +1056,11 @@ export class OrdersService {
           locationId: true,
           sourceChannel: true,
           status: true,
+          totalNio: true,
+          expectedPaymentMethod: true,
+          expectedTenderAmount: true,
+          expectedExchangeRateSnapshot: true,
+          expectedChangeNio: true,
           snapshotPrimaryAddress: true,
           snapshotAdditionalReferences: true,
           snapshotNeighborhoodName: true,
@@ -1056,6 +1121,54 @@ export class OrdersService {
         updateData.snapshotNeighborhoodName = nextLoc.neighborhood?.name ?? null;
       }
 
+      if (
+        dto.expectedPaymentMethod !== undefined ||
+        dto.expectedTenderAmount !== undefined
+      ) {
+        const nextMethod =
+          dto.expectedPaymentMethod !== undefined
+            ? dto.expectedPaymentMethod
+            : existing.expectedPaymentMethod;
+        const methodChanged =
+          dto.expectedPaymentMethod !== undefined &&
+          dto.expectedPaymentMethod !== existing.expectedPaymentMethod;
+        const nextTender =
+          dto.expectedTenderAmount !== undefined
+            ? dto.expectedTenderAmount
+            : methodChanged
+              ? null
+              : (existing.expectedTenderAmount?.toFixed(2) ?? null);
+
+        let activeUsdToNioRate: Prisma.Decimal | null = null;
+        if (nextMethod === PaymentMethod.CASH_USD && nextTender !== null) {
+          const activeRate = await tx.exchangeRate.findFirst({
+            where: {
+              establishmentId,
+              fromCurrency: 'USD',
+              toCurrency: 'NIO',
+              effectiveTo: null,
+            },
+            orderBy: { effectiveFrom: 'desc' },
+            select: { rate: true },
+          });
+          activeUsdToNioRate = activeRate?.rate ?? null;
+        }
+
+        const expectedPayment = computeExpectedPayment({
+          orderTotalNio: existing.totalNio,
+          expectedPaymentMethod: nextMethod,
+          expectedTenderAmount: nextTender,
+          activeUsdToNioRate,
+        });
+
+        updateData.expectedPaymentMethod =
+          expectedPayment.expectedPaymentMethod;
+        updateData.expectedTenderAmount = expectedPayment.expectedTenderAmount;
+        updateData.expectedExchangeRateSnapshot =
+          expectedPayment.expectedExchangeRateSnapshot;
+        updateData.expectedChangeNio = expectedPayment.expectedChangeNio;
+      }
+
       await tx.order.update({
         where: { id: existing.id },
         data: updateData,
@@ -1079,11 +1192,31 @@ export class OrdersService {
             locationId: existing.locationId,
             sourceChannel: existing.sourceChannel,
             snapshotPrimaryAddress: existing.snapshotPrimaryAddress,
+            expectedPaymentMethod: existing.expectedPaymentMethod,
+            expectedTenderAmount: existing.expectedTenderAmount
+              ? existing.expectedTenderAmount.toFixed(2)
+              : null,
+            expectedExchangeRateSnapshot: existing.expectedExchangeRateSnapshot
+              ? existing.expectedExchangeRateSnapshot.toFixed(4)
+              : null,
+            expectedChangeNio: existing.expectedChangeNio
+              ? existing.expectedChangeNio.toFixed(2)
+              : null,
           },
           afterData: {
             locationId: fullRow.locationId,
             sourceChannel: fullRow.sourceChannel,
             snapshotPrimaryAddress: fullRow.snapshotPrimaryAddress,
+            expectedPaymentMethod: fullRow.expectedPaymentMethod,
+            expectedTenderAmount: fullRow.expectedTenderAmount
+              ? fullRow.expectedTenderAmount.toFixed(2)
+              : null,
+            expectedExchangeRateSnapshot: fullRow.expectedExchangeRateSnapshot
+              ? fullRow.expectedExchangeRateSnapshot.toFixed(4)
+              : null,
+            expectedChangeNio: fullRow.expectedChangeNio
+              ? fullRow.expectedChangeNio.toFixed(2)
+              : null,
           },
           metadata: {
             result: 'SUCCESS',
@@ -1452,6 +1585,16 @@ export class OrdersService {
       status: row.status,
       sourceChannel: row.sourceChannel,
       totalNio: row.totalNio.toFixed(2),
+      expectedPaymentMethod: row.expectedPaymentMethod,
+      expectedTenderAmount: row.expectedTenderAmount
+        ? row.expectedTenderAmount.toFixed(2)
+        : null,
+      expectedExchangeRateSnapshot: row.expectedExchangeRateSnapshot
+        ? row.expectedExchangeRateSnapshot.toFixed(4)
+        : null,
+      expectedChangeNio: row.expectedChangeNio
+        ? row.expectedChangeNio.toFixed(2)
+        : null,
       cylinderLoad,
       customerId: row.customerId,
       locationId: row.locationId,

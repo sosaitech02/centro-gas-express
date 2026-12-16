@@ -772,6 +772,12 @@ export interface UpdateCustomerInput {
 
 export type OrderSourceChannel = 'PHONE' | 'COUNTER' | 'OTHER';
 
+export type PaymentMethod =
+  | 'CASH_NIO'
+  | 'CASH_USD'
+  | 'DEBIT_POS_NIO'
+  | 'DEBIT_POS_USD';
+
 export type OrderStatus =
   | 'PENDING_APPROVAL'
   | 'APPROVED'
@@ -876,6 +882,10 @@ export interface OrderDetailItem {
   status: OrderStatus;
   sourceChannel: OrderSourceChannel;
   totalNio: string;
+  expectedPaymentMethod: PaymentMethod | null;
+  expectedTenderAmount: string | null;
+  expectedExchangeRateSnapshot: string | null;
+  expectedChangeNio: string | null;
   cylinderLoad: number;
   customerId: string;
   locationId: string;
@@ -969,6 +979,8 @@ export interface CreateOrderInput {
   confirmCapacityOverride?: boolean;
   locationRole?: string | null;
   locationAlias?: string | null;
+  expectedPaymentMethod?: PaymentMethod | null;
+  expectedTenderAmount?: string | null;
 }
 
 export interface DeliveryParticipantInput {
@@ -1026,6 +1038,10 @@ export interface DeliveryDetailItem {
     additionalReferences: string | null;
   };
   totalNio: string;
+  expectedPaymentMethod: PaymentMethod | null;
+  expectedTenderAmount: string | null;
+  expectedExchangeRateSnapshot: string | null;
+  expectedChangeNio: string | null;
   cylinderLoad: number;
   items: Array<{
     id: string;

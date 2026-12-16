@@ -6,12 +6,16 @@ const SCREENSHOT_DIR = process.env.E2E_2B_SCREENSHOT_DIR ?? '';
 const RUN = Date.now().toString(36).toUpperCase();
 
 const FORBIDDEN_JARGON =
-  /\b(PROP-[A-Z0-9-]+|OQ-\d+|DEC-\d+|RF-\d+|RNF-\d+|N:M|MERGED|EXCHANGE|FULL_SALE|tracksEmptyReturn|consumesMotoCapacity)\b/;
+  /\b(PROP-[A-Z0-9-]+|OQ-\d+|DEC-\d+|RF-\d+|RNF-\d+|N:M|MERGED|EXCHANGE|FULL_SALE|tracksEmptyReturn|consumesMotoCapacity|CASH_NIO|CASH_USD|DEBIT_POS_NIO|DEBIT_POS_USD|expectedTenderAmount|expectedChangeNio)\b/;
 
-async function maybeScreenshot(page: Page, filename: string): Promise<void> {
+async function maybeScreenshot(
+  page: Page,
+  filename: string,
+  fullPage = false,
+): Promise<void> {
   if (!SCREENSHOT_DIR) return;
   mkdirSync(SCREENSHOT_DIR, { recursive: true });
-  await page.screenshot({ path: join(SCREENSHOT_DIR, filename), fullPage: false });
+  await page.screenshot({ path: join(SCREENSHOT_DIR, filename), fullPage });
 }
 
 async function loginAs(
@@ -442,6 +446,201 @@ test.describe('Ola 2B — SCR-04..06 Recepción/Despacho y SCR-18..20 App Móvil
       await page.waitForTimeout(120);
       await assertNoHorizontalOverflow(page, `SCR-04 ${vp.label}`);
     }
+
+    expect(pageErrors).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test('4. DEC-014 flujo completo: Efectivo C$ con billete C$ 1,000, Efectivo USD ($20 -> cambio C$), Tarjeta POS y vista móvil SCR-18/19 (375x812)', async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    const consoleErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginAs(page, 'contabilidad.sutiaba', 'CgeContab2026!');
+    await expect(page).toHaveURL(/\/dashboard$/);
+
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') {
+        consoleErrors.push(msg.text());
+      }
+    });
+
+    // 1) SCR-04: Efectivo C$ con billete C$ 1,000 para cilindro TropiGas 25 lb (C$ 500.00 -> cambio C$ 500.00)
+    await page.goto('/orders/new');
+    await expect(
+      page.getByRole('heading', { name: 'Recepción rápida de pedidos' }),
+    ).toBeVisible();
+
+    await page.getByTestId('product-option-GAS-TG-25').click();
+    await page.getByTestId('add-item-btn').click();
+    await expect(page.getByTestId('quick-order-total')).toContainText('C$ 500.00');
+
+    await page.getByLabel(/Nombre completo/).fill(`Roberto Castillo ${RUN}`);
+    await page
+      .getByLabel(/Dirección principal/)
+      .fill(`De la Esquina de los Bancos ${RUN}, 1 cuadra al norte`);
+    await page
+      .getByLabel(/Referencias adicionales/)
+      .fill('Portón amarillo frente a taller');
+
+    // Seleccionar Efectivo C$ y presionar botón rápido C$ 1,000
+    await page.getByTestId('expected-payment-opt-CASH_NIO').click();
+    await page.getByTestId('quick-tender-1000').click();
+    await expect(page.getByTestId('expected-change-preview')).toContainText(
+      'Llevar cambio: C$ 500.00',
+    );
+    await assertNoTechnicalJargon(page, 'SCR-04 DEC-014 Efectivo C$');
+    await assertNoHorizontalOverflow(page, 'SCR-04 DEC-014 1440x900');
+
+    // Captura de SCR-04 mostrando el bloque de pago previsto y cálculo de cambio
+    await page.getByTestId('expected-payment-section').scrollIntoViewIfNeeded();
+    await maybeScreenshot(page, '09-dec014-scr04-cash-change-1440.png');
+
+    // Seleccionar MOT-001 y registrar y asignar
+    await page.getByTestId('driver-card-MOT-001').click();
+    await page.getByTestId('submit-quick-order-btn').click();
+    await expect(
+      page.getByRole('heading', { name: 'Pedido registrado correctamente' }),
+    ).toBeVisible();
+    await expect(page.getByText(/Llevar cambio:\s*C\$ 500\.00/)).toBeVisible();
+
+    const cashNioOrderNumber = (
+      await page.getByTestId('created-order-number').innerText()
+    ).trim();
+
+    // Verificar en SCR-06 (Detalle del pedido)
+    await page.getByRole('link', { name: 'Ver detalle del pedido' }).click();
+    await expect(page).toHaveURL(/\/orders\/[^/]+$/);
+    const detailPayCard = page.getByTestId('detail-expected-payment-card');
+    await expect(detailPayCard).toBeVisible();
+    await expect(detailPayCard).toContainText('Efectivo C$');
+    await expect(detailPayCard).toContainText('C$ 1,000.00');
+    await expect(page.getByTestId('detail-expected-change')).toContainText(
+      'C$ 500.00',
+    );
+    await assertNoTechnicalJargon(page, 'SCR-06 DEC-014');
+    await detailPayCard.scrollIntoViewIfNeeded();
+    await maybeScreenshot(page, '10-dec014-scr06-detail-1440.png');
+
+    // Verificar en SCR-05 (Tablero de Pedidos y Despacho)
+    await page.goto('/orders');
+    const cashRow = page.getByTestId(`order-row-${cashNioOrderNumber}`);
+    await expect(cashRow).toBeVisible();
+    await expect(cashRow).toContainText('Cambio: C$ 500.00');
+
+    // 2) SCR-04: Efectivo USD ($20 -> TC 36.6200 = C$ 732.40 -> cambio C$ 232.40)
+    await page.goto('/orders/new');
+    await page.getByTestId('product-option-GAS-TG-25').click();
+    await page.getByTestId('add-item-btn').click();
+    await page.getByLabel(/Nombre completo/).fill(`Lucia Herrera ${RUN}`);
+    await page
+      .getByLabel(/Dirección principal/)
+      .fill(`Del Parque San Felipe ${RUN}, 2 cuadras al este`);
+    await page.getByTestId('expected-payment-opt-CASH_USD').click();
+    await page.getByTestId('quick-tender-usd-20').click();
+    await expect(page.getByTestId('expected-change-preview')).toContainText(
+      'C$ 732.40',
+    );
+    await expect(page.getByTestId('expected-change-preview')).toContainText(
+      'Llevar cambio: C$ 232.40',
+    );
+    await page.getByTestId('submit-quick-order-btn').click();
+    await expect(
+      page.getByRole('heading', { name: 'Pedido registrado correctamente' }),
+    ).toBeVisible();
+    await page.getByRole('link', { name: 'Ver detalle del pedido' }).click();
+    await expect(page.getByTestId('detail-expected-payment-card')).toContainText(
+      '$20.00 USD',
+    );
+    await expect(page.getByTestId('detail-expected-payment-card')).toContainText(
+      'C$ 36.6200',
+    );
+    await expect(page.getByTestId('detail-expected-change')).toContainText(
+      'C$ 232.40',
+    );
+
+    // 3) SCR-04: Tarjeta POS C$ -> Llevar datáfono POS (sin campo de billete)
+    await page.goto('/orders/new');
+    await page.getByTestId('product-option-GAS-TG-25').click();
+    await page.getByTestId('add-item-btn').click();
+    await page.getByLabel(/Nombre completo/).fill(`Daniela Perez ${RUN}`);
+    await page
+      .getByLabel(/Dirección principal/)
+      .fill(`De la Catedral de Leon ${RUN}, 3 cuadras al oeste`);
+    await page.getByTestId('expected-payment-opt-DEBIT_POS_NIO').click();
+    await expect(page.getByTestId('expected-payment-pos-notice')).toContainText(
+      'Llevar datáfono POS',
+    );
+    await expect(page.locator('#quick-expected-tender')).toHaveCount(0);
+    await page.getByTestId('submit-quick-order-btn').click();
+    await expect(
+      page.getByRole('heading', { name: 'Pedido registrado correctamente' }),
+    ).toBeVisible();
+    const posOrderNumber = (
+      await page.getByTestId('created-order-number').innerText()
+    ).trim();
+
+    await page.goto('/orders');
+    await expect(page.getByTestId(`order-row-${posOrderNumber}`)).toContainText(
+      'Llevar POS',
+    );
+
+    // 4) DRIVER móvil 375x812: SCR-18 y SCR-19 muestran Cambio a entregar: C$ 500.00 sin overflow ni recorte
+    await page.getByRole('button', { name: 'Cerrar sesión' }).click();
+    await expect(page).toHaveURL(/\/login$/);
+
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page
+      .getByLabel('Usuario o correo electrónico')
+      .fill('motorizado.sutiaba');
+    await page.getByLabel('Contraseña', { exact: true }).fill('CgeMoto2026!');
+    await page.getByRole('button', { name: 'Iniciar sesión' }).click();
+    await expect(page).toHaveURL(/\/driver$/);
+
+    await expect(
+      page.getByTestId(`driver-card-payment-hint-${cashNioOrderNumber}`),
+    ).toContainText('Cambio: C$ 500.00');
+    await assertNoHorizontalOverflow(page, 'SCR-18 DEC-014 375x812');
+
+    await page.getByTestId(`open-delivery-${cashNioOrderNumber}`).click();
+    await expect(page).toHaveURL(/\/driver\/deliveries\/[^/]+$/);
+
+    const driverPayCard = page.getByTestId('driver-expected-payment-card');
+    await expect(driverPayCard).toBeVisible();
+    await expect(driverPayCard).toContainText('C$ 500.00');
+    await expect(driverPayCard).toContainText('C$ 1,000.00');
+    await expect(page.getByTestId('driver-expected-change-box')).toContainText(
+      'Cambio a entregar: C$ 500.00',
+    );
+    await assertNoTechnicalJargon(page, 'SCR-19 DEC-014 375x812');
+    await assertNoHorizontalOverflow(page, 'SCR-19 DEC-014 375x812');
+    await page.getByTestId('driver-start-transit-btn').scrollIntoViewIfNeeded();
+    await maybeScreenshot(page, '11-dec014-scr19-driver-change-375.png', false);
+
+    // Transición completa y verificación de banner sin recorte bajo header fijo
+    await page.getByTestId('driver-start-transit-btn').click();
+    const confirmBtn = page.getByTestId('driver-confirm-delivery-btn');
+    await expect(confirmBtn).toBeVisible();
+    await confirmBtn.scrollIntoViewIfNeeded();
+    await confirmBtn.click();
+    await page.getByTestId('modal-confirm-delivered-btn').click();
+
+    const successBanner = page.getByTestId('driver-delivery-success-banner');
+    await expect(successBanner).toContainText(
+      'Entrega confirmada correctamente.',
+    );
+    const headerBox = await page
+      .getByTestId('driver-mobile-header')
+      .boundingBox();
+    const bannerBox = await successBanner.boundingBox();
+    expect(headerBox).not.toBeNull();
+    expect(bannerBox).not.toBeNull();
+    expect(bannerBox!.y).toBeGreaterThanOrEqual(
+      headerBox!.y + headerBox!.height,
+    );
 
     expect(pageErrors).toEqual([]);
     expect(consoleErrors).toEqual([]);

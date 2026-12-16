@@ -6,7 +6,9 @@ import Link from 'next/link';
 import {
   AlertTriangle,
   ArrowLeft,
+  Banknote,
   CheckCircle2,
+  CreditCard,
   MapPin,
   Navigation,
   Package,
@@ -17,7 +19,10 @@ import { formatNiPhoneDisplay } from '@/components/customers/customer-modals';
 import {
   CylinderBrandChip,
   DeliveryStatusBadge,
+  formatExpectedTenderAmount,
+  isPosPaymentMethod,
   PARTICIPANT_ROLE_LABELS,
+  PAYMENT_METHOD_LABELS,
   SALE_MODE_LABELS,
 } from '@/components/orders/order-presentation';
 import { Alert } from '@/components/ui/alert';
@@ -34,7 +39,7 @@ import {
   formatDurationSeconds,
   formatOperationalDateTime,
 } from '@/lib/format/dates';
-import { formatNio } from '@/lib/format/numbers';
+import { formatExchangeRate, formatNio } from '@/lib/format/numbers';
 import { cn } from '@/lib/utils';
 
 const ConfirmDeliveryModal = dynamic(
@@ -383,6 +388,96 @@ export function DriverDeliveryDetailView({
         </CardContent>
       </Card>
 
+      {/* Cobro previsto y cambio a entregar (solo visible si el pedido registró pago previsto) */}
+      {delivery.expectedPaymentMethod ? (
+        <Card
+          className="border-[1.5px] border-[var(--primary)]/40"
+          data-testid="driver-expected-payment-card"
+        >
+          <CardContent className="space-y-2.5 p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[var(--primary)]">
+                {isPosPaymentMethod(delivery.expectedPaymentMethod) ? (
+                  <CreditCard className="h-4 w-4" aria-hidden="true" />
+                ) : (
+                  <Banknote className="h-4 w-4" aria-hidden="true" />
+                )}
+                Cobro previsto
+              </span>
+              <span className="text-xs font-semibold text-[var(--text-secondary)]">
+                {PAYMENT_METHOD_LABELS[delivery.expectedPaymentMethod]}
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between text-sm">
+              <span className="text-[var(--text-secondary)]">
+                Total a cobrar
+              </span>
+              <span className="cge-num font-bold text-[var(--foreground)]">
+                {formatNio(delivery.totalNio)}
+              </span>
+            </div>
+
+            {isPosPaymentMethod(delivery.expectedPaymentMethod) ? (
+              <div
+                data-testid="driver-expected-pos-banner"
+                className="rounded-lg border border-[var(--status-info-border)] bg-[var(--status-info-bg)] px-3 py-2.5 text-sm font-bold text-[var(--status-info-text)]"
+              >
+                Pago con tarjeta — Llevar datáfono POS
+              </div>
+            ) : (
+              <>
+                {delivery.expectedTenderAmount ? (
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="text-[var(--text-secondary)]">
+                      Cliente paga con
+                    </span>
+                    <span className="cge-num font-bold text-[var(--foreground)]">
+                      {formatExpectedTenderAmount(
+                        delivery.expectedPaymentMethod,
+                        delivery.expectedTenderAmount,
+                      )}
+                    </span>
+                  </div>
+                ) : null}
+
+                {delivery.expectedExchangeRateSnapshot ? (
+                  <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
+                    <span>Tipo de cambio aplicado</span>
+                    <span className="cge-num font-semibold">
+                      {formatExchangeRate(delivery.expectedExchangeRateSnapshot)}
+                    </span>
+                  </div>
+                ) : null}
+
+                {delivery.expectedChangeNio !== null ? (
+                  <div
+                    data-testid="driver-expected-change-box"
+                    className={cn(
+                      'rounded-lg border px-3 py-2.5 text-sm font-bold',
+                      delivery.expectedChangeNio === '0.00'
+                        ? 'border-[var(--status-success-border)] bg-[var(--status-success-bg)] text-[var(--status-success-text)]'
+                        : 'border-[var(--status-info-border)] bg-[var(--status-info-bg)] text-[var(--primary)]',
+                    )}
+                  >
+                    {delivery.expectedChangeNio === '0.00' ? (
+                      <span>Pago exacto (sin cambio)</span>
+                    ) : (
+                      <span>
+                        Cambio a entregar:{' '}
+                        <span className="cge-num">
+                          {formatNio(delivery.expectedChangeNio)}
+                        </span>
+                      </span>
+                    )}
+                  </div>
+                ) : null}
+              </>
+            )}
+          </CardContent>
+        </Card>
+      ) : null}
+
       {/* Tiempos al completar entrega */}
       {isDelivered ? (
         <Card className="border-[1.5px] border-[var(--status-success-border)] bg-[var(--status-success-bg)]">
@@ -467,7 +562,11 @@ export function DriverDeliveryDetailView({
             <Button
               type="button"
               size="mobile"
-              onClick={() => setConfirmOpen(true)}
+              onClick={() => {
+                setSuccessNotice(null);
+                setErrorMsg(null);
+                setConfirmOpen(true);
+              }}
               data-testid="driver-confirm-delivery-btn"
             >
               <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
@@ -479,7 +578,11 @@ export function DriverDeliveryDetailView({
             type="button"
             variant="outline"
             size="mobile"
-            onClick={() => setIncidentOpen(true)}
+            onClick={() => {
+              setSuccessNotice(null);
+              setErrorMsg(null);
+              setIncidentOpen(true);
+            }}
             data-testid="driver-report-incident-btn"
             className="border-[var(--status-danger-border)] text-[var(--status-danger-text)] hover:bg-[var(--status-danger-bg)]"
           >
