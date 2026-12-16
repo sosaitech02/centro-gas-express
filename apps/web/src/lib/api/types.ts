@@ -489,3 +489,279 @@ export interface VersionProductPriceInput {
   saleMode: SaleMode;
   unitPriceNio: string;
 }
+
+// ============================================================================
+// Ola 2A — Clientes, Teléfonos, Barrios y Ubicaciones (SCR-07, SCR-08)
+// ============================================================================
+
+export type PhoneType = 'MOBILE' | 'LANDLINE' | 'OTHER';
+export type LocationStatus = 'ACTIVE' | 'INACTIVE' | 'MERGED';
+export type LocationMatchLevel =
+  | 'EXACTA'
+  | 'PROBABLE'
+  | 'SUGERIDA'
+  | 'POSIBLE_DUPLICADO'
+  | 'SIN_COINCIDENCIA';
+
+export interface NeighborhoodItem {
+  id: string;
+  name: string;
+  normalizedName: string;
+  municipality: string;
+  aliases: string[];
+  isActive: boolean;
+  activeLocationsCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface NeighborhoodListParams {
+  page?: number;
+  limit?: number;
+  search?: string;
+  isActive?: boolean | '';
+  sortOrder?: SortOrder;
+}
+
+export interface CreateNeighborhoodInput {
+  name: string;
+  municipality?: string;
+  aliases?: string[];
+}
+
+export interface UpdateNeighborhoodInput {
+  name?: string;
+  municipality?: string;
+  aliases?: string[];
+  isActive?: boolean;
+}
+
+export interface LocationCustomerAssociation {
+  customerId: string;
+  customerCode: string;
+  fullName: string;
+  primaryPhone: string | null;
+  roleInLocation: string;
+  operationalAlias: string | null;
+  isPrimary: boolean;
+}
+
+export interface LocationItem {
+  id: string;
+  locationCode: string;
+  neighborhoodId: string | null;
+  neighborhood: { id: string; name: string; municipality: string } | null;
+  primaryAddress: string;
+  additionalReferences: string | null;
+  normalizedPrimaryAddress: string;
+  normalizedReferences: string | null;
+  searchTextCanonical: string;
+  latitude: string | null;
+  longitude: string | null;
+  contactName: string | null;
+  contactPhone: string | null;
+  contactRole: string | null;
+  status: LocationStatus;
+  mergedIntoLocationId: string | null;
+  mergedIntoLocation: {
+    id: string;
+    locationCode: string;
+    primaryAddress: string;
+  } | null;
+  mergedByUser: { id: string; username: string; fullName: string } | null;
+  mergedAt: string | null;
+  associatedCustomers: LocationCustomerAssociation[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LocationDetailItem extends LocationItem {
+  mergedFromLocations: Array<{
+    id: string;
+    locationCode: string;
+    primaryAddress: string;
+    mergedAt: string | null;
+  }>;
+}
+
+export interface LocationListParams {
+  page?: number;
+  limit?: number;
+  search?: string;
+  neighborhoodId?: string;
+  status?: LocationStatus | '';
+  sortOrder?: SortOrder;
+}
+
+export interface MatchSearchLocationsInput {
+  phone?: string | null;
+  neighborhoodId?: string | null;
+  primaryAddress?: string | null;
+  additionalReferences?: string | null;
+  latitude?: string | null;
+  longitude?: string | null;
+  limit?: number;
+}
+
+export interface MatchCandidateItem {
+  locationId: string;
+  locationCode: string;
+  neighborhoodId: string | null;
+  neighborhoodName: string | null;
+  primaryAddress: string;
+  additionalReferences: string | null;
+  latitude: string | null;
+  longitude: string | null;
+  score: number;
+  matchLevel: Exclude<LocationMatchLevel, 'SIN_COINCIDENCIA'>;
+  requiresExplicitConfirmation: boolean;
+  matchedByPhone: boolean;
+  associatedCustomers: LocationCustomerAssociation[];
+}
+
+export interface MatchSearchResponseData {
+  sharedPhoneWarning: boolean;
+  matchedCustomers: Array<{
+    customerId: string;
+    customerCode: string;
+    fullName: string;
+    phone: string;
+  }>;
+  thresholdsApplied: {
+    probable: string;
+    suggested: string;
+  };
+  overallMatchLevel: LocationMatchLevel;
+  candidates: MatchCandidateItem[];
+}
+
+export interface CreateLocationInput {
+  neighborhoodId?: string | null;
+  primaryAddress: string;
+  additionalReferences?: string | null;
+  latitude?: string | null;
+  longitude?: string | null;
+  contactName?: string | null;
+  contactPhone?: string | null;
+  contactRole?: string | null;
+  confirmCreateDespiteDuplicate?: boolean;
+}
+
+export interface UpdateLocationInput {
+  neighborhoodId?: string | null;
+  primaryAddress?: string;
+  additionalReferences?: string | null;
+  latitude?: string | null;
+  longitude?: string | null;
+  contactName?: string | null;
+  contactPhone?: string | null;
+  contactRole?: string | null;
+  status?: 'ACTIVE' | 'INACTIVE';
+}
+
+export interface MergeLocationsInput {
+  sourceLocationId: string;
+  targetLocationId: string;
+  reason: string;
+}
+
+export interface MergeLocationsResponseData {
+  sourceLocation: LocationItem;
+  targetLocation: LocationItem;
+  reason: string;
+  transferredLinksCount: number;
+  deduplicatedLinksCount: number;
+  affectedOrdersCount: number;
+}
+
+export interface CustomerPhoneItem {
+  id: string;
+  rawPhone: string;
+  normalizedPhone: string;
+  phoneType: PhoneType;
+  isPrimary: boolean;
+}
+
+export interface CustomerLocationLinkItem {
+  linkId: string;
+  locationId: string;
+  locationCode: string;
+  neighborhood: { id: string; name: string; municipality: string } | null;
+  primaryAddress: string;
+  additionalReferences: string | null;
+  locationStatus: LocationStatus;
+  roleInLocation: string;
+  operationalAlias: string | null;
+  isPrimary: boolean;
+}
+
+export interface SharedPhoneMatchItem {
+  normalizedPhone: string;
+  otherCustomers: Array<{
+    customerId: string;
+    customerCode: string;
+    fullName: string;
+  }>;
+}
+
+export interface CustomerItem {
+  id: string;
+  customerCode: string;
+  fullName: string;
+  notes: string | null;
+  isActive: boolean;
+  deactivatedAt: string | null;
+  phones: CustomerPhoneItem[];
+  locations: CustomerLocationLinkItem[];
+  sharedPhoneWarning: boolean;
+  sharedPhoneMatches: SharedPhoneMatchItem[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CustomerDetailItem extends CustomerItem {
+  recentOrders: Array<{
+    id: string;
+    orderNumber: string;
+    status: string;
+    totalNio: string;
+    snapshotPrimaryAddress: string;
+    createdAt: string;
+  }>;
+}
+
+export interface CustomerListParams {
+  page?: number;
+  limit?: number;
+  search?: string;
+  isActive?: boolean | '';
+  sortBy?: 'fullName' | 'customerCode' | 'createdAt';
+  sortOrder?: SortOrder;
+}
+
+export interface CustomerPhoneInput {
+  rawPhone: string;
+  phoneType?: PhoneType;
+  isPrimary?: boolean;
+}
+
+export interface CustomerLocationLinkInput {
+  locationId: string;
+  roleInLocation?: string;
+  operationalAlias?: string | null;
+  isPrimary?: boolean;
+}
+
+export interface CreateCustomerInput {
+  fullName: string;
+  notes?: string | null;
+  phones?: CustomerPhoneInput[];
+  locations?: CustomerLocationLinkInput[];
+}
+
+export interface UpdateCustomerInput {
+  fullName?: string;
+  notes?: string | null;
+  phones?: CustomerPhoneInput[];
+  locations?: CustomerLocationLinkInput[];
+}

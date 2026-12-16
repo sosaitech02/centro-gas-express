@@ -87,6 +87,40 @@ export function getHumanErrorMessage(
       return 'La fecha inicial no puede ser posterior a la fecha final.';
     case 'INVALID_DATE_FORMAT':
       return 'Verifica el formato de las fechas seleccionadas.';
+    case 'INVALID_PHONE_FORMAT':
+      return 'Ingresa un teléfono nicaragüense válido de 8 dígitos (puede incluir espacios, guiones o +505).';
+    case 'DUPLICATE_CUSTOMER_PHONE':
+      return 'El mismo teléfono aparece duplicado en este cliente.';
+    case 'MULTIPLE_PRIMARY_PHONES':
+      return 'Marca únicamente un teléfono como principal.';
+    case 'DUPLICATE_CUSTOMER_LOCATION':
+      return 'No puedes asociar la misma ubicación dos veces al mismo cliente.';
+    case 'MULTIPLE_PRIMARY_LOCATIONS':
+      return 'Marca únicamente una ubicación como principal.';
+    case 'INVALID_LOCATION_REFERENCE':
+      return 'Una de las ubicaciones seleccionadas no está activa o no pertenece al establecimiento.';
+    case 'CUSTOMER_ALREADY_INACTIVE':
+      return 'Este cliente ya se encuentra desactivado.';
+    case 'CUSTOMER_NOT_FOUND':
+      return 'No encontramos el cliente solicitado en este establecimiento.';
+    case 'NEIGHBORHOOD_ALREADY_EXISTS':
+      return 'Ya existe un barrio con ese nombre o equivalente en este establecimiento.';
+    case 'NEIGHBORHOOD_NOT_FOUND':
+      return 'El barrio seleccionado no existe o está inactivo.';
+    case 'INVALID_COORDINATES':
+      return 'Verifica las coordenadas GPS: latitud (-90 a 90) y longitud (-180 a 180) deben ingresarse juntas.';
+    case 'POSSIBLE_DUPLICATE':
+      return 'Se detectaron ubicaciones muy similares. Revisa los candidatos o confirma explícitamente si deseas crear una nueva.';
+    case 'LOCATION_ALREADY_MERGED':
+      return 'Esta ubicación ya fue fusionada y no puede modificarse ni volver a fusionarse.';
+    case 'TARGET_LOCATION_INACTIVE':
+      return 'La ubicación destino debe estar activa para recibir la fusión.';
+    case 'SAME_LOCATION_MERGE':
+      return 'Debes elegir dos ubicaciones distintas (origen y destino).';
+    case 'FORBIDDEN_STATUS_CHANGE':
+      return 'Solo el Administrador General puede cambiar el estado operativo de una ubicación.';
+    case 'EMPTY_MATCH_SEARCH':
+      return 'Ingresa al menos un teléfono, dirección principal o referencia para buscar coincidencias.';
     case 'VALIDATION_ERROR':
       return 'Revisa los campos del formulario; algunos datos no tienen el formato correcto.';
     default:

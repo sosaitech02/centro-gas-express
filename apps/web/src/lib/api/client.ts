@@ -10,16 +10,31 @@ import {
   type CommissionRuleItem,
   type CreateBrandInput,
   type CreateCategoryInput,
+  type CreateCustomerInput,
+  type CreateLocationInput,
+  type CreateNeighborhoodInput,
   type CreateProductInput,
   type CreateSizeInput,
   type CreateUserInput,
   type CreateUserResponseData,
+  type CustomerDetailItem,
+  type CustomerItem,
+  type CustomerListParams,
   type DeactivateUserInput,
   type EstablishmentSettingsData,
   type ExchangeRateItem,
   type ListAuditLogsParams,
   type ListUsersParams,
+  type LocationDetailItem,
+  type LocationItem,
+  type LocationListParams,
   type LoginResponseData,
+  type MatchSearchLocationsInput,
+  type MatchSearchResponseData,
+  type MergeLocationsInput,
+  type MergeLocationsResponseData,
+  type NeighborhoodItem,
+  type NeighborhoodListParams,
   type PaginatedApiEnvelope,
   type PriceHistoryParams,
   type ProductCategoryItem,
@@ -29,8 +44,11 @@ import {
   type ResetPasswordResponseData,
   type UpdateBrandInput,
   type UpdateCategoryInput,
+  type UpdateCustomerInput,
   type UpdateEstablishmentLogoInput,
   type UpdateGeneralSettingsInput,
+  type UpdateLocationInput,
+  type UpdateNeighborhoodInput,
   type UpdateProductInput,
   type UpdateSizeInput,
   type UpdateUserInput,
@@ -692,6 +710,163 @@ export const catalogApi = {
         method: 'POST',
         body: input,
         establishmentId: opts?.establishmentId,
+      },
+    );
+  },
+};
+
+// ============================================================================
+// Ola 2A — Clientes, Teléfonos, Barrios y Ubicaciones (SCR-07, SCR-08)
+// ============================================================================
+
+interface ScopedReadOpts {
+  establishmentId?: string | null;
+  signal?: AbortSignal;
+}
+
+interface ScopedWriteOpts {
+  establishmentId?: string | null;
+  idempotencyKey?: string | null;
+}
+
+export function createClientIdempotencyKey(prefix: string): string {
+  const randomPart =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+  return `${prefix}-${randomPart}`.slice(0, 120);
+}
+
+export const customersApi = {
+  list(params: CustomerListParams, opts?: ScopedReadOpts) {
+    const query = buildQueryString(params as Record<string, unknown>);
+    return apiRequest<PaginatedApiEnvelope<CustomerItem>>(`/customers${query}`, {
+      method: 'GET',
+      establishmentId: opts?.establishmentId,
+      signal: opts?.signal,
+    });
+  },
+
+  getById(id: string, opts?: ScopedReadOpts) {
+    return apiRequest<ApiEnvelope<CustomerDetailItem>>(`/customers/${id}`, {
+      method: 'GET',
+      establishmentId: opts?.establishmentId,
+      signal: opts?.signal,
+    });
+  },
+
+  create(input: CreateCustomerInput, opts?: ScopedWriteOpts) {
+    return apiRequest<ApiEnvelope<CustomerItem>>('/customers', {
+      method: 'POST',
+      body: input,
+      establishmentId: opts?.establishmentId,
+      idempotencyKey: opts?.idempotencyKey,
+    });
+  },
+
+  update(id: string, input: UpdateCustomerInput, opts?: ScopedWriteOpts) {
+    return apiRequest<ApiEnvelope<CustomerItem>>(`/customers/${id}`, {
+      method: 'PATCH',
+      body: input,
+      establishmentId: opts?.establishmentId,
+    });
+  },
+
+  deactivate(id: string, opts?: ScopedWriteOpts) {
+    return apiRequest<ApiEnvelope<CustomerItem>>(`/customers/${id}/deactivate`, {
+      method: 'PATCH',
+      body: {},
+      establishmentId: opts?.establishmentId,
+    });
+  },
+};
+
+export const neighborhoodsApi = {
+  list(params: NeighborhoodListParams, opts?: ScopedReadOpts) {
+    const query = buildQueryString(params as Record<string, unknown>);
+    return apiRequest<PaginatedApiEnvelope<NeighborhoodItem>>(
+      `/neighborhoods${query}`,
+      {
+        method: 'GET',
+        establishmentId: opts?.establishmentId,
+        signal: opts?.signal,
+      },
+    );
+  },
+
+  create(input: CreateNeighborhoodInput, opts?: ScopedWriteOpts) {
+    return apiRequest<ApiEnvelope<NeighborhoodItem>>('/neighborhoods', {
+      method: 'POST',
+      body: input,
+      establishmentId: opts?.establishmentId,
+      idempotencyKey: opts?.idempotencyKey,
+    });
+  },
+
+  update(id: string, input: UpdateNeighborhoodInput, opts?: ScopedWriteOpts) {
+    return apiRequest<ApiEnvelope<NeighborhoodItem>>(`/neighborhoods/${id}`, {
+      method: 'PATCH',
+      body: input,
+      establishmentId: opts?.establishmentId,
+    });
+  },
+};
+
+export const locationsApi = {
+  list(params: LocationListParams, opts?: ScopedReadOpts) {
+    const query = buildQueryString(params as Record<string, unknown>);
+    return apiRequest<PaginatedApiEnvelope<LocationItem>>(`/locations${query}`, {
+      method: 'GET',
+      establishmentId: opts?.establishmentId,
+      signal: opts?.signal,
+    });
+  },
+
+  getById(id: string, opts?: ScopedReadOpts) {
+    return apiRequest<ApiEnvelope<LocationDetailItem>>(`/locations/${id}`, {
+      method: 'GET',
+      establishmentId: opts?.establishmentId,
+      signal: opts?.signal,
+    });
+  },
+
+  matchSearch(input: MatchSearchLocationsInput, opts?: ScopedReadOpts) {
+    return apiRequest<ApiEnvelope<MatchSearchResponseData>>(
+      '/locations/match-search',
+      {
+        method: 'POST',
+        body: input,
+        establishmentId: opts?.establishmentId,
+        signal: opts?.signal,
+      },
+    );
+  },
+
+  create(input: CreateLocationInput, opts?: ScopedWriteOpts) {
+    return apiRequest<ApiEnvelope<LocationItem>>('/locations', {
+      method: 'POST',
+      body: input,
+      establishmentId: opts?.establishmentId,
+      idempotencyKey: opts?.idempotencyKey,
+    });
+  },
+
+  update(id: string, input: UpdateLocationInput, opts?: ScopedWriteOpts) {
+    return apiRequest<ApiEnvelope<LocationItem>>(`/locations/${id}`, {
+      method: 'PATCH',
+      body: input,
+      establishmentId: opts?.establishmentId,
+    });
+  },
+
+  merge(input: MergeLocationsInput, opts?: ScopedWriteOpts) {
+    return apiRequest<ApiEnvelope<MergeLocationsResponseData>>(
+      '/locations/merge',
+      {
+        method: 'POST',
+        body: input,
+        establishmentId: opts?.establishmentId,
+        idempotencyKey: opts?.idempotencyKey,
       },
     );
   },
