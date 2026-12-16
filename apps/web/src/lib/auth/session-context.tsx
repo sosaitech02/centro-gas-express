@@ -17,6 +17,34 @@ interface SessionContextValue {
 
 const SessionContext = React.createContext<SessionContextValue | null>(null);
 
+let inFlightHydration: Promise<{
+  token: string;
+  session: AuthSessionData;
+} | null> | null = null;
+
+function hydrateSessionOnce(): Promise<{
+  token: string;
+  session: AuthSessionData;
+} | null> {
+  if (!inFlightHydration) {
+    inFlightHydration = (async () => {
+      try {
+        const refreshed = await authApi.refresh();
+        const token = refreshed.data.accessToken;
+        const meRes = await authApi.me(token);
+        return { token, session: meRes.data };
+      } catch {
+        return null;
+      } finally {
+        setTimeout(() => {
+          inFlightHydration = null;
+        }, 0);
+      }
+    })();
+  }
+  return inFlightHydration;
+}
+
 export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [status, setStatus] = React.useState<
     'loading' | 'authenticated' | 'unauthenticated'
@@ -24,20 +52,18 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [accessToken, setAccessToken] = React.useState<string | null>(null);
   const [session, setSession] = React.useState<AuthSessionData | null>(null);
 
-  // Hidrata la sesión mediante cookie HttpOnly refresh_token (sin secretos en localStorage)
+  // Hidrata la sesión mediante cookie HttpOnly refresh_token (sin secretos en localStorage).
+  // Single-flight evita doble POST /auth/refresh bajo React StrictMode en desarrollo.
   React.useEffect(() => {
     let active = true;
     async function hydrate() {
-      try {
-        const refreshed = await authApi.refresh();
-        const token = refreshed.data.accessToken;
-        const meRes = await authApi.me(token);
-        if (!active) return;
-        setAccessToken(token);
-        setSession(meRes.data);
+      const result = await hydrateSessionOnce();
+      if (!active) return;
+      if (result) {
+        setAccessToken(result.token);
+        setSession(result.session);
         setStatus('authenticated');
-      } catch {
-        if (!active) return;
+      } else {
         setAccessToken(null);
         setSession(null);
         setStatus('unauthenticated');

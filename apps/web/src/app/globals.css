@@ -147,3 +147,34 @@ a,
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Native <dialog> Navigation Drawer (tablet/mobile < 1024px)
+ * Aplica modern-web-guidance: navigation-drawer + prevent-page-scroll-under-modal-dialog */
+dialog.cge-drawer-dialog {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  overflow: hidden;
+}
+
+dialog.cge-drawer-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.cge-drawer-dialog::backdrop {
+  background: rgba(15, 23, 42, 0.55);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Scrollbar discreta para navegación vertical del sidebar */
+.cge-sidebar-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.35) transparent;
+}

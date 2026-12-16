@@ -37,7 +37,12 @@ export default function DriverShellPage() {
     router.replace('/login');
   }
 
-  if (status === 'loading' || !session || session.user.role !== 'DRIVER') {
+  if (
+    status === 'loading' ||
+    !session ||
+    session.user.mustChangePassword ||
+    session.user.role !== 'DRIVER'
+  ) {
     return (
       <main className="flex min-h-dvh items-center justify-center bg-[var(--background)] p-4 text-base text-[var(--text-secondary)]">
         Cargando vista de motorizado...
