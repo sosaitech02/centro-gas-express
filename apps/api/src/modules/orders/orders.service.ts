@@ -8,6 +8,8 @@ import {
 } from '@nestjs/common';
 import {
   DeliveryStatus,
+  DeliveryType,
+  DriverCustodyMovementType,
   LocationStatus,
   OrderSourceChannel,
   OrderStatus,
@@ -162,6 +164,25 @@ const ORDER_DETAIL_SELECT = {
         },
         orderBy: [{ participantRole: 'asc' }, { createdAt: 'asc' }],
       },
+      custodyMovements: {
+        where: {
+          movementType: DriverCustodyMovementType.LOADED_FROM_STORE,
+        },
+        select: {
+          productId: true,
+          quantityDelta: true,
+          product: {
+            select: {
+              sku: true,
+              name: true,
+              colorOverride: true,
+              brand: { select: { name: true, defaultColorHex: true } },
+              size: { select: { label: true } },
+            },
+          },
+        },
+        orderBy: { createdAt: 'asc' },
+      },
     },
     orderBy: { assignedAt: 'desc' },
   },
@@ -254,6 +275,15 @@ export interface OrderDetailView {
       participantRole: string;
       weight: string;
     }>;
+    replacementItems: Array<{
+      productId: string;
+      sku: string;
+      productName: string;
+      brandName: string | null;
+      brandColorHex: string | null;
+      sizeLabel: string | null;
+      quantity: number;
+    }> | null;
   } | null;
   deliveries: Array<{
     id: string;
@@ -272,6 +302,15 @@ export interface OrderDetailView {
       participantRole: string;
       weight: string;
     }>;
+    replacementItems: Array<{
+      productId: string;
+      sku: string;
+      productName: string;
+      brandName: string | null;
+      brandColorHex: string | null;
+      sizeLabel: string | null;
+      quantity: number;
+    }> | null;
   }>;
   statusHistory: Array<{
     id: string;
@@ -1570,6 +1609,21 @@ export class OrdersService {
         participantRole: p.participantRole,
         weight: p.weight.toFixed(4),
       })),
+      replacementItems:
+        d.deliveryType === DeliveryType.DAMAGED_REPLACEMENT
+          ? d.custodyMovements.map((m) => ({
+              productId: m.productId,
+              sku: m.product.sku,
+              productName: m.product.name,
+              brandName: m.product.brand?.name ?? null,
+              brandColorHex:
+                m.product.colorOverride ??
+                m.product.brand?.defaultColorHex ??
+                null,
+              sizeLabel: m.product.size?.label ?? null,
+              quantity: Math.abs(m.quantityDelta),
+            }))
+          : null,
     }));
 
     const activeDelivery =

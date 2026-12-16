@@ -3,7 +3,13 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { DeliveryStatus, Prisma, UserRole } from '@prisma/client';
+import {
+  DeliveryStatus,
+  DeliveryType,
+  DriverCustodyMovementType,
+  Prisma,
+  UserRole,
+} from '@prisma/client';
 import type { AuthenticatedUser } from '../../common/types/auth.types';
 import { PrismaService } from '../../infrastructure/prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
@@ -317,8 +323,20 @@ export class DriversService {
       },
       select: {
         id: true,
+        deliveryType: true,
         participants: {
           select: { driverId: true },
+        },
+        custodyMovements: {
+          where: {
+            movementType: DriverCustodyMovementType.LOADED_FROM_STORE,
+          },
+          select: {
+            quantityDelta: true,
+            product: {
+              select: { consumesMotoCapacity: true },
+            },
+          },
         },
         order: {
           select: {
@@ -337,11 +355,21 @@ export class DriversService {
 
     const targetSet = new Set(driverIds);
     for (const del of activeDeliveries) {
-      const totalCylinders = del.order.items.reduce(
-        (sum, item) =>
-          item.product.consumesMotoCapacity ? sum + item.quantity : sum,
-        0,
-      );
+      const totalCylinders =
+        del.deliveryType === DeliveryType.DAMAGED_REPLACEMENT &&
+        del.custodyMovements.length > 0
+          ? del.custodyMovements.reduce(
+              (sum, m) =>
+                m.product.consumesMotoCapacity
+                  ? sum + Math.abs(m.quantityDelta)
+                  : sum,
+              0,
+            )
+          : del.order.items.reduce(
+              (sum, item) =>
+                item.product.consumesMotoCapacity ? sum + item.quantity : sum,
+              0,
+            );
       const share = computePerDriverActiveShare(
         totalCylinders,
         del.participants.length,

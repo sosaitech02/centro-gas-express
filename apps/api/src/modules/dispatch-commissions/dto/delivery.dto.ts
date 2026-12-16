@@ -47,6 +47,17 @@ export class DeliveryParticipantInputDto {
   weight?: string;
 }
 
+export class ReplacementItemDto {
+  @IsUUID('4', { message: 'productId debe ser un UUID válido.' })
+  productId!: string;
+
+  @Type(() => Number)
+  @IsInt({ message: 'quantity debe ser un entero.' })
+  @Min(1, { message: 'quantity debe ser >= 1.' })
+  @Max(100, { message: 'quantity no puede exceder 100.' })
+  quantity!: number;
+}
+
 export class AssignDeliveryDto {
   @IsUUID('4', { message: 'orderId debe ser un UUID válido.' })
   orderId!: string;
@@ -71,6 +82,20 @@ export class AssignDeliveryDto {
   @ArrayMaxSize(2, { message: 'Solo se permiten hasta 2 motorizados por entrega.' })
   @IsUUID('4', { each: true, message: 'Cada elemento de driverIds debe ser un UUID válido.' })
   driverIds?: string[];
+
+  @IsOptional()
+  @Transform(trimNullableString)
+  @IsString({ message: 'reason debe ser texto.' })
+  @MaxLength(500, { message: 'El motivo no puede exceder 500 caracteres.' })
+  reason?: string | null;
+
+  @IsOptional()
+  @IsArray({ message: 'replacementItems debe ser una lista de cilindros a reponer.' })
+  @ArrayMinSize(1, { message: 'Debes indicar al menos un cilindro a reponer.' })
+  @ArrayMaxSize(20, { message: 'replacementItems no puede exceder 20 líneas.' })
+  @ValidateNested({ each: true })
+  @Type(() => ReplacementItemDto)
+  replacementItems?: ReplacementItemDto[];
 
   @IsOptional()
   @IsBoolean({ message: 'confirmCapacityOverride debe ser booleano.' })

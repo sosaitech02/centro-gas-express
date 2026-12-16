@@ -9,6 +9,7 @@ import {
 import {
   DeliveryStatus,
   DeliveryType,
+  DriverCustodyMovementType,
   OrderStatus,
   ParticipantRole,
   PaymentMethod,
@@ -19,6 +20,10 @@ import type { AuthenticatedUser } from '../../common/types/auth.types';
 import { IdempotencyService } from '../../infrastructure/idempotency/idempotency.service';
 import { PrismaService } from '../../infrastructure/prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
+import {
+  CustodyService,
+  type ReplacementItemInput,
+} from '../inventory-purchasing/custody.service';
 import { DriversService, type DispatchRequestMeta } from './drivers.service';
 import type {
   AssignDeliveryDto,
@@ -67,6 +72,31 @@ const DELIVERY_SELECT = {
       },
     },
     orderBy: [{ participantRole: 'asc' }, { createdAt: 'asc' }],
+  },
+  custodyMovements: {
+    where: {
+      movementType: DriverCustodyMovementType.LOADED_FROM_STORE,
+    },
+    select: {
+      productId: true,
+      quantityDelta: true,
+      product: {
+        select: {
+          sku: true,
+          name: true,
+          colorOverride: true,
+          consumesMotoCapacity: true,
+          brand: {
+            select: {
+              name: true,
+              defaultColorHex: true,
+            },
+          },
+          size: { select: { label: true } },
+        },
+      },
+    },
+    orderBy: { createdAt: 'asc' },
   },
   order: {
     select: {
@@ -198,6 +228,15 @@ export interface DeliveryView {
     participantRole: ParticipantRole;
     weight: string;
   }>;
+  replacementItems: Array<{
+    productId: string;
+    sku: string;
+    productName: string;
+    brandName: string | null;
+    brandColorHex: string | null;
+    sizeLabel: string | null;
+    quantity: number;
+  }> | null;
   updatedAt: Date;
 }
 
@@ -212,6 +251,10 @@ export interface AssignWithinTransactionInput {
   driverIds?: string[];
   confirmCapacityOverride?: boolean;
   reason?: string | null;
+  replacementItems?: Array<{
+    productId: string;
+    quantity: number;
+  }>;
 }
 
 @Injectable()
@@ -221,6 +264,7 @@ export class DeliveriesService {
     private readonly idempotency: IdempotencyService,
     private readonly audit: AuditService,
     private readonly driversService: DriversService,
+    private readonly custodyService: CustodyService,
   ) {}
 
   async assign(
@@ -248,6 +292,13 @@ export class DeliveriesService {
             }))
           : null,
         driverIds: dto.driverIds ? [...dto.driverIds] : null,
+        reason: dto.reason ?? null,
+        replacementItems: dto.replacementItems
+          ? dto.replacementItems.map((i) => ({
+              productId: i.productId,
+              quantity: i.quantity,
+            }))
+          : null,
         confirmCapacityOverride: dto.confirmCapacityOverride === true,
       },
       responseStatus: 201,
@@ -263,6 +314,8 @@ export class DeliveriesService {
             deliveryType: dto.deliveryType,
             participants: dto.participants,
             driverIds: dto.driverIds,
+            reason: dto.reason,
+            replacementItems: dto.replacementItems,
             confirmCapacityOverride: dto.confirmCapacityOverride,
           },
           meta,
@@ -273,7 +326,8 @@ export class DeliveriesService {
 
   /**
    * Asigna 1–2 motorizados dentro de una transacción Prisma ya abierta.
-   * Reutilizada por POST /deliveries y por POST /orders con asignación inmediata (SCR-04).
+   * Reutilizada por POST /deliveries (STANDARD_ORDER y DAMAGED_REPLACEMENT)
+   * y por POST /orders con asignación inmediata (SCR-04).
    */
   async assignInTransaction(
     tx: Prisma.TransactionClient,
@@ -283,11 +337,25 @@ export class DeliveriesService {
     meta: DispatchRequestMeta,
   ): Promise<DeliveryView> {
     const deliveryType = input.deliveryType ?? DeliveryType.STANDARD_ORDER;
-    if (deliveryType === DeliveryType.DAMAGED_REPLACEMENT) {
-      throw new UnprocessableEntityException({
-        errorCode: 'DAMAGED_REPLACEMENT_PENDING_OLA_3',
+    const isReplacement = deliveryType === DeliveryType.DAMAGED_REPLACEMENT;
+
+    if (
+      !isReplacement &&
+      input.replacementItems &&
+      input.replacementItems.length > 0
+    ) {
+      throw new BadRequestException({
+        errorCode: 'REPLACEMENT_ITEMS_ONLY_FOR_DAMAGED_REPLACEMENT',
         message:
-          'Los reemplazos por cilindro dañado/fuga con impacto en Kardex se habilitan en la siguiente fase de Inventario (Ola 3).',
+          'replacementItems solo aplica para despachos de reposición por fuga o daño (DAMAGED_REPLACEMENT).',
+      });
+    }
+
+    if (isReplacement && (!input.reason || input.reason.trim().length < 5)) {
+      throw new BadRequestException({
+        errorCode: 'REPLACEMENT_REASON_REQUIRED',
+        message:
+          'Debes indicar un motivo de al menos 5 caracteres para despachar una reposición por cilindro dañado o con fuga.',
       });
     }
 
@@ -311,7 +379,7 @@ export class DeliveriesService {
       defaultWeights,
     );
 
-    // 2. Bloqueo determinista FOR UPDATE sobre el pedido y los motorizados ordenados por UUID
+    // 2. Bloqueo determinista FOR UPDATE: orders -> drivers
     const lockedOrders = await tx.$queryRaw<Array<{ id: string }>>`
       SELECT id
       FROM orders
@@ -345,8 +413,16 @@ export class DeliveriesService {
         status: true,
         items: {
           select: {
+            productId: true,
             quantity: true,
-            product: { select: { consumesMotoCapacity: true } },
+            product: {
+              select: {
+                sku: true,
+                name: true,
+                consumesMotoCapacity: true,
+                tracksEmptyReturn: true,
+              },
+            },
           },
         },
         deliveries: {
@@ -373,17 +449,124 @@ export class DeliveriesService {
       });
     }
 
-    if (
-      order.status !== OrderStatus.APPROVED &&
-      order.status !== OrderStatus.FAILED
-    ) {
-      throw new UnprocessableEntityException({
-        errorCode: 'ORDER_NOT_ASSIGNABLE',
-        message:
-          order.status === OrderStatus.PENDING_APPROVAL
-            ? 'El pedido debe ser aprobado antes de asignarlo a un motorizado.'
-            : `No es posible asignar una entrega a un pedido en estado ${order.status}.`,
-      });
+    const resolvedReplacementItems: ReplacementItemInput[] = [];
+    let cylinderLoadToCheck = 0;
+
+    if (isReplacement) {
+      if (order.status !== OrderStatus.DELIVERED) {
+        throw new UnprocessableEntityException({
+          errorCode: 'DAMAGED_REPLACEMENT_REQUIRES_DELIVERED_ORDER',
+          message:
+            'Solo se puede despachar una reposición por cilindro dañado/fuga sobre un pedido previamente entregado.',
+        });
+      }
+
+      // Consolidar cilindros elegibles (tracksEmptyReturn = true) del pedido original
+      const eligibleByProduct = new Map<
+        string,
+        {
+          productId: string;
+          sku: string;
+          productName: string;
+          tracksEmptyReturn: boolean;
+          consumesMotoCapacity: boolean;
+          maxQuantity: number;
+        }
+      >();
+
+      for (const item of order.items) {
+        if (!item.product.tracksEmptyReturn) continue;
+        const curr = eligibleByProduct.get(item.productId);
+        if (curr) {
+          curr.maxQuantity += item.quantity;
+        } else {
+          eligibleByProduct.set(item.productId, {
+            productId: item.productId,
+            sku: item.product.sku,
+            productName: item.product.name,
+            tracksEmptyReturn: item.product.tracksEmptyReturn,
+            consumesMotoCapacity: item.product.consumesMotoCapacity,
+            maxQuantity: item.quantity,
+          });
+        }
+      }
+
+      if (eligibleByProduct.size === 0) {
+        throw new UnprocessableEntityException({
+          errorCode: 'ORDER_HAS_NO_ELIGIBLE_CYLINDERS',
+          message:
+            'Este pedido no contiene cilindros elegibles para reposición por fuga o daño.',
+        });
+      }
+
+      if (input.replacementItems && input.replacementItems.length > 0) {
+        const seen = new Set<string>();
+        for (const reqItem of input.replacementItems) {
+          if (seen.has(reqItem.productId)) {
+            throw new BadRequestException({
+              errorCode: 'INVALID_REPLACEMENT_ITEM',
+              message:
+                'No puedes repetir el mismo producto dentro de replacementItems.',
+            });
+          }
+          seen.add(reqItem.productId);
+          const eligible = eligibleByProduct.get(reqItem.productId);
+          if (!eligible) {
+            throw new BadRequestException({
+              errorCode: 'INVALID_REPLACEMENT_ITEM',
+              message:
+                'El producto seleccionado para reposición no corresponde a un cilindro entregado en este pedido.',
+            });
+          }
+          if (reqItem.quantity > eligible.maxQuantity) {
+            throw new BadRequestException({
+              errorCode: 'INVALID_REPLACEMENT_ITEM',
+              message: `No puedes reponer ${reqItem.quantity} unidad(es) de "${eligible.productName}" cuando el pedido original solo incluye ${eligible.maxQuantity}.`,
+            });
+          }
+          resolvedReplacementItems.push({
+            productId: eligible.productId,
+            sku: eligible.sku,
+            productName: eligible.productName,
+            tracksEmptyReturn: eligible.tracksEmptyReturn,
+            quantity: reqItem.quantity,
+          });
+          if (eligible.consumesMotoCapacity) {
+            cylinderLoadToCheck += reqItem.quantity;
+          }
+        }
+      } else {
+        for (const eligible of eligibleByProduct.values()) {
+          resolvedReplacementItems.push({
+            productId: eligible.productId,
+            sku: eligible.sku,
+            productName: eligible.productName,
+            tracksEmptyReturn: eligible.tracksEmptyReturn,
+            quantity: eligible.maxQuantity,
+          });
+          if (eligible.consumesMotoCapacity) {
+            cylinderLoadToCheck += eligible.maxQuantity;
+          }
+        }
+      }
+    } else {
+      if (
+        order.status !== OrderStatus.APPROVED &&
+        order.status !== OrderStatus.FAILED
+      ) {
+        throw new UnprocessableEntityException({
+          errorCode: 'ORDER_NOT_ASSIGNABLE',
+          message:
+            order.status === OrderStatus.PENDING_APPROVAL
+              ? 'El pedido debe ser aprobado antes de asignarlo a un motorizado.'
+              : `No es posible asignar una entrega a un pedido en estado ${order.status}.`,
+        });
+      }
+      cylinderLoadToCheck = order.items.reduce(
+        (sum, item) =>
+          item.product.consumesMotoCapacity ? sum + item.quantity : sum,
+        0,
+      );
     }
 
     // 4. Validar motorizados activos del mismo establecimiento y capacidad real
@@ -391,18 +574,14 @@ export class DeliveriesService {
       tx,
       establishmentId,
       participants.map((p) => p.driverId),
-      order.items.reduce(
-        (sum, item) =>
-          item.product.consumesMotoCapacity ? sum + item.quantity : sum,
-        0,
-      ),
+      cylinderLoadToCheck,
       undefined,
       input.confirmCapacityOverride === true,
     );
 
     const now = new Date();
 
-    // 5. Crear entrega + participantes + actualizar pedido + historial + auditoría
+    // 5. Crear entrega + participantes
     const createdDelivery = await tx.delivery.create({
       data: {
         establishmentId,
@@ -425,31 +604,105 @@ export class DeliveriesService {
       })),
     });
 
-    await tx.order.update({
-      where: { id: order.id },
-      data: {
-        status: OrderStatus.ASSIGNED,
-        assignedAt: now,
-        inTransitAt: null,
-        deliveredAt: null,
-        totalDurationSeconds: null,
-        transitDurationSeconds: null,
-      },
-    });
+    let replacementKardexMeta: {
+      warehouseMovements: Array<{
+        id: string;
+        productId: string;
+        stockCondition: string;
+        quantityDelta: number;
+        balanceBefore: number;
+        balanceAfter: number;
+      }>;
+      custodyMovements: Array<{
+        id: string;
+        driverId: string;
+        productId: string;
+        stockCondition: string;
+        quantityDelta: number;
+        balanceAfter: number;
+      }>;
+    } | null = null;
 
-    await tx.orderStatusHistory.create({
-      data: {
+    if (isReplacement) {
+      const replacementReason = input.reason!.trim();
+      const principalPart =
+        participants.find(
+          (p) => p.participantRole === ParticipantRole.PRINCIPAL,
+        ) ?? participants[0];
+      const principalDriver = await tx.driver.findFirstOrThrow({
+        where: { id: principalPart.driverId, establishmentId },
+        select: { id: true, driverCode: true },
+      });
+
+      // Despachar cilindro(s) bueno(s) FULL desde almacén (DAMAGED_REPLACEMENT_OUT) a custodia (LOADED_FROM_STORE)
+      const dispatched = await this.custodyService.dispatchDamagedReplacementTx(
+        tx,
         establishmentId,
-        orderId: order.id,
-        fromStatus: order.status,
-        toStatus: OrderStatus.ASSIGNED,
-        changedByUserId: actor.id,
-        reason:
-          input.reason?.trim() ||
-          `Asignado a ${participants.length} motorizado(s).`,
-        changedAt: now,
-      },
-    });
+        actor.id,
+        createdDelivery.id,
+        principalDriver,
+        resolvedReplacementItems,
+        replacementReason,
+      );
+
+      replacementKardexMeta = {
+        warehouseMovements: dispatched.warehouseMovements.map((w) => ({
+          id: w.id,
+          productId: w.productId,
+          stockCondition: w.stockCondition,
+          quantityDelta: w.quantityDelta,
+          balanceBefore: w.balanceBefore,
+          balanceAfter: w.balanceAfter,
+        })),
+        custodyMovements: dispatched.custodyMovements.map((c) => ({
+          id: c.id,
+          driverId: c.driverId,
+          productId: c.productId,
+          stockCondition: c.stockCondition,
+          quantityDelta: c.quantityDelta,
+          balanceAfter: c.balanceAfter,
+        })),
+      };
+
+      // Conservar pedido DELIVERED y su totalNio/saleConfirmedAt intactos (DEC-007: sin duplicar venta ni comisión)
+      await tx.orderStatusHistory.create({
+        data: {
+          establishmentId,
+          orderId: order.id,
+          fromStatus: OrderStatus.DELIVERED,
+          toStatus: OrderStatus.DELIVERED,
+          changedByUserId: actor.id,
+          reason: `[Reposición por fuga/daño] ${replacementReason}`,
+          changedAt: now,
+        },
+      });
+    } else {
+      await tx.order.update({
+        where: { id: order.id },
+        data: {
+          status: OrderStatus.ASSIGNED,
+          assignedAt: now,
+          inTransitAt: null,
+          deliveredAt: null,
+          totalDurationSeconds: null,
+          transitDurationSeconds: null,
+        },
+      });
+
+      await tx.orderStatusHistory.create({
+        data: {
+          establishmentId,
+          orderId: order.id,
+          fromStatus: order.status,
+          toStatus: OrderStatus.ASSIGNED,
+          changedByUserId: actor.id,
+          reason:
+            input.reason?.trim() ||
+            `Asignado a ${participants.length} motorizado(s).`,
+          changedAt: now,
+        },
+      });
+    }
 
     const fullDelivery = await tx.delivery.findUniqueOrThrow({
       where: { id: createdDelivery.id },
@@ -466,7 +719,9 @@ export class DeliveriesService {
         module: 'dispatch-commissions',
         entityType: 'delivery',
         entityId: mapped.id,
-        action: 'DELIVERY_ASSIGNED',
+        action: isReplacement
+          ? 'DAMAGED_REPLACEMENT_DISPATCHED'
+          : 'DELIVERY_ASSIGNED',
         beforeData: {
           orderId: order.id,
           orderNumber: order.orderNumber,
@@ -474,6 +729,7 @@ export class DeliveriesService {
         },
         afterData: {
           deliveryId: mapped.id,
+          deliveryType: mapped.deliveryType,
           orderId: order.id,
           orderNumber: order.orderNumber,
           status: mapped.status,
@@ -483,6 +739,13 @@ export class DeliveriesService {
             participantRole: p.participantRole,
             weight: p.weight,
           })),
+          ...(isReplacement
+            ? {
+                reason: input.reason!.trim(),
+                replacementItems: mapped.replacementItems,
+                kardex: replacementKardexMeta,
+              }
+            : {}),
         },
         metadata: {
           orderCylinderLoad: capacityEvaluation.orderCylinderLoad,
@@ -605,11 +868,22 @@ export class DeliveriesService {
           });
         }
 
-        const orderCylinderLoad = existing.order.items.reduce(
-          (sum, item) =>
-            item.product.consumesMotoCapacity ? sum + item.quantity : sum,
-          0,
-        );
+        const isReplacement =
+          existing.deliveryType === DeliveryType.DAMAGED_REPLACEMENT;
+        const orderCylinderLoad =
+          isReplacement && existing.custodyMovements.length > 0
+            ? existing.custodyMovements.reduce(
+                (sum, m) =>
+                  m.product.consumesMotoCapacity
+                    ? sum + Math.abs(m.quantityDelta)
+                    : sum,
+                0,
+              )
+            : existing.order.items.reduce(
+                (sum, item) =>
+                  item.product.consumesMotoCapacity ? sum + item.quantity : sum,
+                0,
+              );
 
         const capacityEvaluation = await this.validateDriversAndCapacity(
           tx,
@@ -679,17 +953,36 @@ export class DeliveriesService {
           });
           activeDeliveryId = replacement.id;
 
-          await tx.order.update({
-            where: { id: existing.orderId },
-            data: {
-              status: OrderStatus.ASSIGNED,
-              assignedAt: now,
-              inTransitAt: null,
-              deliveredAt: null,
-              totalDurationSeconds: null,
-              transitDurationSeconds: null,
-            },
-          });
+          if (isReplacement) {
+            const nextPrincipalPart =
+              nextParticipants.find(
+                (p) => p.participantRole === ParticipantRole.PRINCIPAL,
+              ) ?? nextParticipants[0];
+            const nextPrincipalDriver = await tx.driver.findFirstOrThrow({
+              where: { id: nextPrincipalPart.driverId, establishmentId },
+              select: { id: true, driverCode: true },
+            });
+            await this.custodyService.transferDamagedReplacementCustodyTx(
+              tx,
+              establishmentId,
+              actor.id,
+              existing.id,
+              replacement.id,
+              nextPrincipalDriver,
+            );
+          } else {
+            await tx.order.update({
+              where: { id: existing.orderId },
+              data: {
+                status: OrderStatus.ASSIGNED,
+                assignedAt: now,
+                inTransitAt: null,
+                deliveredAt: null,
+                totalDurationSeconds: null,
+                transitDurationSeconds: null,
+              },
+            });
+          }
         }
 
         await tx.orderStatusHistory.create({
@@ -698,13 +991,15 @@ export class DeliveriesService {
             orderId: existing.orderId,
             fromStatus: existing.order.status,
             toStatus:
-              prevDriverIdsSorted === nextDriverIdsSorted
+              isReplacement || prevDriverIdsSorted === nextDriverIdsSorted
                 ? existing.order.status
                 : OrderStatus.ASSIGNED,
             changedByUserId: actor.id,
             reason:
               dto.reason?.trim() ||
-              'Reasignación operativa de motorizado(s).',
+              (isReplacement
+                ? '[Reposición por fuga/daño] Reasignación operativa de motorizado(s).'
+                : 'Reasignación operativa de motorizado(s).'),
             changedAt: now,
           },
         });
@@ -1061,9 +1356,11 @@ export class DeliveriesService {
         }
 
         const now = new Date();
-        let nextOrderStatus: OrderStatus;
+        const isReplacement =
+          existing.deliveryType === DeliveryType.DAMAGED_REPLACEMENT;
+        let nextOrderStatus: OrderStatus = existing.order.status;
         let deliveryUpdate: Prisma.DeliveryUpdateInput;
-        let orderUpdate: Prisma.OrderUpdateInput;
+        let orderUpdate: Prisma.OrderUpdateInput | null = null;
         let historyReason: string | null = dto.notes ?? null;
         let computedDurations:
           | {
@@ -1071,18 +1368,36 @@ export class DeliveriesService {
               transitDurationSeconds: number;
             }
           | null = null;
+        let appliedCustodyMovements: Array<{
+          id: string;
+          driverId: string;
+          productId: string;
+          stockCondition: string;
+          movementType: string;
+          quantityDelta: number;
+          balanceBefore: number;
+          balanceAfter: number;
+        }> = [];
 
         if (toStatus === DeliveryStatus.IN_TRANSIT) {
-          nextOrderStatus = OrderStatus.IN_TRANSIT;
           deliveryUpdate = {
             status: DeliveryStatus.IN_TRANSIT,
             inTransitAt: now,
           };
-          orderUpdate = {
-            status: OrderStatus.IN_TRANSIT,
-            inTransitAt: now,
-          };
-          historyReason = historyReason ?? 'Motorizado inició el recorrido (En camino).';
+          if (isReplacement) {
+            nextOrderStatus = existing.order.status;
+            historyReason =
+              historyReason ??
+              '[Reposición por fuga/daño] Motorizado inició el recorrido (En camino).';
+          } else {
+            nextOrderStatus = OrderStatus.IN_TRANSIT;
+            orderUpdate = {
+              status: OrderStatus.IN_TRANSIT,
+              inTransitAt: now,
+            };
+            historyReason =
+              historyReason ?? 'Motorizado inició el recorrido (En camino).';
+          }
         } else if (toStatus === DeliveryStatus.DELIVERED) {
           const inTransitStart = existing.inTransitAt ?? existing.assignedAt;
           const durations = computeDualDeliveryDurations(
@@ -1094,31 +1409,96 @@ export class DeliveriesService {
             totalDurationSeconds: durations.totalDurationSeconds,
             transitDurationSeconds: durations.transitDurationSeconds,
           };
-          nextOrderStatus = OrderStatus.DELIVERED;
           deliveryUpdate = {
             status: DeliveryStatus.DELIVERED,
             deliveredAt: now,
           };
-          // Frontera estricta Ola 2B: no se escriben Kardex, custodia, comisiones ni pagos (Ola 3)
-          orderUpdate = {
-            status: OrderStatus.DELIVERED,
-            deliveredAt: now,
-            saleConfirmedAt: now,
-            totalDurationSeconds: durations.totalDurationSeconds,
-            transitDurationSeconds: durations.transitDurationSeconds,
-          };
-          historyReason = historyReason ?? 'Entrega confirmada en domicilio.';
+
+          const participantInputs = existing.participants.map((p) => ({
+            driverId: p.driverId,
+            driverCode: p.driver.driverCode,
+            participantRole: p.participantRole,
+          }));
+
+          // Impacto atómico de Custodia / Kardex (Ola 3A).
+          // Frontera estricta Ola 3B: cero escrituras en commission_entries ni payments/cash_*.
+          if (isReplacement) {
+            const custodyApplied =
+              await this.custodyService.completeDamagedReplacementTx(
+                tx,
+                establishmentId,
+                actor.id,
+                existing.id,
+                participantInputs,
+              );
+            appliedCustodyMovements = custodyApplied.map((c) => ({
+              id: c.id,
+              driverId: c.driverId,
+              productId: c.productId,
+              stockCondition: c.stockCondition,
+              movementType: c.movementType,
+              quantityDelta: c.quantityDelta,
+              balanceBefore: c.balanceBefore,
+              balanceAfter: c.balanceAfter,
+            }));
+            // Pedido original permanece DELIVERED con sus totales y fechas comerciales intactas
+            nextOrderStatus = existing.order.status;
+            historyReason =
+              historyReason ??
+              '[Reposición por fuga/daño] Cilindro de reposición entregado y cilindro defectuoso retirado en custodia.';
+          } else {
+            const custodyApplied =
+              await this.custodyService.liquidateStandardDeliveryCustodyTx(
+                tx,
+                establishmentId,
+                actor.id,
+                existing.id,
+                participantInputs,
+                existing.order.items.map((item) => ({
+                  productId: item.productId,
+                  sku: item.product.sku,
+                  productName: item.product.name,
+                  tracksEmptyReturn: item.product.tracksEmptyReturn,
+                  fulfillmentMode: item.fulfillmentMode,
+                  quantity: item.quantity,
+                })),
+              );
+            appliedCustodyMovements = custodyApplied.map((c) => ({
+              id: c.id,
+              driverId: c.driverId,
+              productId: c.productId,
+              stockCondition: c.stockCondition,
+              movementType: c.movementType,
+              quantityDelta: c.quantityDelta,
+              balanceBefore: c.balanceBefore,
+              balanceAfter: c.balanceAfter,
+            }));
+            nextOrderStatus = OrderStatus.DELIVERED;
+            orderUpdate = {
+              status: OrderStatus.DELIVERED,
+              deliveredAt: now,
+              saleConfirmedAt: now,
+              totalDurationSeconds: durations.totalDurationSeconds,
+              transitDurationSeconds: durations.transitDurationSeconds,
+            };
+            historyReason = historyReason ?? 'Entrega confirmada en domicilio.';
+          }
         } else {
-          nextOrderStatus = OrderStatus.FAILED;
           const failureReason = dto.failureReason!.trim();
           deliveryUpdate = {
             status: DeliveryStatus.FAILED,
             failureReason,
           };
-          orderUpdate = {
-            status: OrderStatus.FAILED,
-          };
-          historyReason = failureReason;
+          if (isReplacement) {
+            nextOrderStatus = existing.order.status;
+            historyReason = `[Reposición fallida] ${failureReason}`;
+          } else {
+            nextOrderStatus = OrderStatus.FAILED;
+            orderUpdate = {
+              status: OrderStatus.FAILED,
+            };
+            historyReason = failureReason;
+          }
         }
 
         await tx.delivery.update({
@@ -1126,10 +1506,12 @@ export class DeliveriesService {
           data: deliveryUpdate,
         });
 
-        await tx.order.update({
-          where: { id: existing.orderId },
-          data: orderUpdate,
-        });
+        if (orderUpdate) {
+          await tx.order.update({
+            where: { id: existing.orderId },
+            data: orderUpdate,
+          });
+        }
 
         await tx.orderStatusHistory.create({
           data: {
@@ -1159,16 +1541,21 @@ export class DeliveriesService {
             entityId: mapped.id,
             action: 'DELIVERY_TRANSITIONED',
             beforeData: {
+              deliveryType: existing.deliveryType,
               deliveryStatus: fromStatus,
               orderStatus: existing.order.status,
             },
             afterData: {
+              deliveryType: mapped.deliveryType,
               deliveryStatus: mapped.status,
               orderStatus: mapped.orderStatus,
               inTransitAt: mapped.inTransitAt,
               deliveredAt: mapped.deliveredAt,
               failureReason: mapped.failureReason,
               ...(computedDurations ?? {}),
+              ...(appliedCustodyMovements.length > 0
+                ? { custodyMovements: appliedCustodyMovements }
+                : {}),
             },
             metadata: {
               assistedByBackoffice: actor.role !== UserRole.DRIVER,
@@ -1309,11 +1696,34 @@ export class DeliveriesService {
       transitDurationSeconds = durations.transitDurationSeconds;
     }
 
-    const cylinderLoad = row.order.items.reduce(
-      (sum, item) =>
-        item.product.consumesMotoCapacity ? sum + item.quantity : sum,
-      0,
-    );
+    const isReplacement = row.deliveryType === DeliveryType.DAMAGED_REPLACEMENT;
+    const replacementItems = isReplacement
+      ? row.custodyMovements.map((m) => ({
+          productId: m.productId,
+          sku: m.product.sku,
+          productName: m.product.name,
+          brandName: m.product.brand?.name ?? null,
+          brandColorHex:
+            m.product.colorOverride ?? m.product.brand?.defaultColorHex ?? null,
+          sizeLabel: m.product.size?.label ?? null,
+          quantity: Math.abs(m.quantityDelta),
+        }))
+      : null;
+
+    const cylinderLoad =
+      isReplacement && row.custodyMovements.length > 0
+        ? row.custodyMovements.reduce(
+            (sum, m) =>
+              m.product.consumesMotoCapacity
+                ? sum + Math.abs(m.quantityDelta)
+                : sum,
+            0,
+          )
+        : row.order.items.reduce(
+            (sum, item) =>
+              item.product.consumesMotoCapacity ? sum + item.quantity : sum,
+            0,
+          );
 
     return {
       id: row.id,
@@ -1380,6 +1790,7 @@ export class DeliveriesService {
         participantRole: p.participantRole,
         weight: p.weight.toFixed(4),
       })),
+      replacementItems,
       updatedAt: row.updatedAt,
     };
   }

@@ -129,7 +129,11 @@ describe('Ola 2B.1 — OrdersModule y Despacho Operativo / Motorizado (PostgreSQ
     accessoryProductId = accessory.id;
 
     const driver1 = await prisma.driver.findFirstOrThrow({
-      where: { establishmentId: sutiabaId, isActive: true },
+      where: {
+        establishmentId: sutiabaId,
+        driverCode: 'MOT-001',
+        isActive: true,
+      },
       select: { id: true },
     });
     driver1Id = driver1.id;
@@ -771,7 +775,33 @@ describe('Ola 2B.1 — OrdersModule y Despacho Operativo / Motorizado (PostgreSQ
   // 3. FLUJO MÓVIL DEL MOTORIZADO, DURACIÓN DUAL, RBAC, AISLAMIENTO E IDEMPOTENCIA
   // =========================================================================
 
-  it('3.1 flujo móvil DRIVER (ASSIGNED -> IN_TRANSIT -> DELIVERED), duración dual, bloqueo 403 a DRIVER ajeno y frontera cero-Ola-3', async () => {
+  it('3.1 flujo móvil DRIVER (ASSIGNED -> IN_TRANSIT -> DELIVERED), duración dual, liquidación de custodia (Ola 3A), bloqueo 403 a DRIVER ajeno y frontera cero-Ola-3B', async () => {
+    // Fixture temporal de Ola 3A en cge_sutiaba_test: ingresar 1 cilindro FULL en almacén y cargarlo a custodia del motorizado
+    await request(app.getHttpServer())
+      .post('/api/v1/inventory/adjustments')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('X-Establishment-Id', sutiabaId)
+      .set('Idempotency-Key', `ord-mobile-stock-${RUN}`)
+      .send({
+        productId: gas25ProductId,
+        stockCondition: 'FULL',
+        quantityDelta: 1,
+        reason: 'Carga de fixture para prueba de entrega móvil Ola 2B/3A',
+      })
+      .expect(201);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/inventory/driver-custody/load')
+      .set('Authorization', `Bearer ${accountingToken}`)
+      .set('X-Establishment-Id', sutiabaId)
+      .set('Idempotency-Key', `ord-mobile-load-${RUN}`)
+      .send({
+        driverId: driver1Id,
+        items: [{ productId: gas25ProductId, quantity: 1 }],
+        confirmCapacityOverride: true,
+      })
+      .expect(201);
+
     const orderRes = await request(app.getHttpServer())
       .post('/api/v1/orders')
       .set('Authorization', `Bearer ${accountingToken}`)
@@ -924,9 +954,12 @@ describe('Ola 2B.1 — OrdersModule y Despacho Operativo / Motorizado (PostgreSQ
     expect(typeof historyRes.body.summary.avgTotalDurationSeconds).toBe('number');
     expect(typeof historyRes.body.summary.avgTransitDurationSeconds).toBe('number');
 
-    // Frontera estricta Ola 3: cero filas en Kardex, custodia, comisiones ni pagos
-    expect(await prisma.inventoryMovement.count({ where: { establishmentId: sutiabaId } })).toBe(0);
-    expect(await prisma.driverCustodyMovement.count({ where: { establishmentId: sutiabaId } })).toBe(0);
+    // Custodia liquidada en Ola 3A (DELIVERED_TO_CUSTOMER + EMPTY_COLLECTED) y frontera estricta Ola 3B (cero comisiones/pagos)
+    expect(
+      await prisma.driverCustodyMovement.count({
+        where: { establishmentId: sutiabaId, deliveryId },
+      }),
+    ).toBe(2);
     expect(await prisma.commissionEntry.count({ where: { establishmentId: sutiabaId } })).toBe(0);
     expect(await prisma.payment.count({ where: { establishmentId: sutiabaId } })).toBe(0);
   });
@@ -1105,7 +1138,7 @@ describe('Ola 2B.1 — OrdersModule y Despacho Operativo / Motorizado (PostgreSQ
       .expect(400);
     expect(foreignAssign.body.errorCode).toBe('DRIVER_NOT_FOUND');
 
-    // DAMAGED_REPLACEMENT diferido a Ola 3 -> 422
+    // DAMAGED_REPLACEMENT (Ola 3A) sobre pedido APPROVED (no entregado) -> 422 DAMAGED_REPLACEMENT_REQUIRES_DELIVERED_ORDER
     const dmgRes = await request(app.getHttpServer())
       .post('/api/v1/deliveries')
       .set('Authorization', `Bearer ${adminToken}`)
@@ -1114,9 +1147,12 @@ describe('Ola 2B.1 — OrdersModule y Despacho Operativo / Motorizado (PostgreSQ
         orderId,
         deliveryType: DeliveryType.DAMAGED_REPLACEMENT,
         driverIds: [driver1Id],
+        reason: 'Intento reposición sobre pedido no entregado',
       })
       .expect(422);
-    expect(dmgRes.body.errorCode).toBe('DAMAGED_REPLACEMENT_PENDING_OLA_3');
+    expect(dmgRes.body.errorCode).toBe(
+      'DAMAGED_REPLACEMENT_REQUIRES_DELIVERED_ORDER',
+    );
 
     // Replay idempotente en POST /deliveries
     const delKey = `del-idem-replay-${RUN}`;
