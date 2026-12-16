@@ -1,8 +1,8 @@
 # CGE — Registro de Entregables en Google Stitch (Stitch Deliverables)
 
 - **Estado del documento:** `APROBADO UX/UI COMPLETO (GATE-04A + GATE-04B APPROVED — 21 / 21 PANTALLAS MVP)`
-- **Versión:** `2.1.0`
-- **Última actualización:** `2026-12-15`
+- **Versión:** `2.1.1`
+- **Última actualización:** `2026-12-16`
 - **Ubicación:** `docs/ux-ui/STITCH-DELIVERABLES.md`
 - **Sistema de diseño aplicado:** [`DESIGN.md`](./DESIGN.md) (`v1.0.0`, `VIS-01 APPROVED Anti-Slop`) · Regla operativa: `.agents/rules/design-system.md`
 - **Inventario fuente:** [`SCREEN-INVENTORY.md`](./SCREEN-INVENTORY.md) (`v1.1.0`, `VIS-03 APPROVED` — 21 pantallas MVP)
@@ -29,7 +29,7 @@
 | :--- | :--- | :--- |
 | **`GATE-04A` — Sistema de Diseño + 10 pantallas críticas** | **`APPROVED` (`2026-12-15`)** | Aprobado visualmente **`OK`** por el Responsable del proyecto (0 hallazgos bloqueantes/importantes; 10 `screenId` congelados). |
 | **`GATE-04B` — 11 pantallas restantes del MVP en Stitch** | **`APPROVED` (`2026-12-15`)** | 11 pantallas Desktop `1440×900` heredando `assets/14343417912831368013` (`CLEAN`, 66 ops DOM) + **validación visual humana `OK`** por el Responsable del proyecto (acumulado **`21 / 21 APPROVED`**). |
-| **`GATE-04C` — Fundación técnica** | **`IN_PROGRESS` *(04C.1 ejecutándose)*** | Git inicial, monorepo (`apps/api` + `apps/web`), `docker-compose.yml` PostgreSQL 16 local, `prisma/schema.prisma` (40 tablas + seed Sutiaba) y verificación de BD (`04C.1`); esqueleto NestJS/Next.js y suite base (`04C.2`). |
+| **`GATE-04C` — Fundación técnica** | **`APPROVED` (`2026-12-15`)** | Completada y aprobada (`04C.1` + `04C.2`): Git inicial, monorepo `pnpm` (`apps/api` + `apps/web`), `docker-compose.yml` PostgreSQL 16 local, `prisma/schema.prisma` (40 tablas iniciales + 41.ª tabla `idempotency_keys` vía `DEC-013`), seed Sutiaba, esqueleto NestJS/Next.js y suite base verificada. |
 
 ---
 

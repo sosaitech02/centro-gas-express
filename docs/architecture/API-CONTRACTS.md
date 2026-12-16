@@ -213,8 +213,8 @@
 // Response 403 si Contabilidad intenta role = "GENERAL_ADMIN" o "ACCOUNTING"
 {
   "statusCode": 403,
-  "errorCode": "PRIVILEGE_ESCALATION_FORBIDDEN",
-  "message": "El rol Contabilidad solo está autorizado para crear cuentas de Motorizado.",
+  "errorCode": "PRIVILEGE_ESCALATION_BLOCKED",
+  "message": "El rol Contabilidad solo está autorizado para crear cuentas de Motorizado (DRIVER).",
   "timestamp": "2026-12-15T15:30:00.000Z",
   "requestId": "req_sec_01"
 }

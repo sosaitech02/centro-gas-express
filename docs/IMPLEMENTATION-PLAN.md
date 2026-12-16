@@ -1,8 +1,8 @@
 # CGE — Plan Maestro de Implementación (Implementation Plan)
 
-- **Estado del documento:** `APROBADO (Línea base GATE-01..GATE-04)`
-- **Versión:** `0.6.0`
-- **Última actualización:** `2026-12-15`
+- **Estado del documento:** `APROBADO (Línea base GATE-01..GATE-04 + Ola 1 + DEC-013 CONFIRMED)`
+- **Versión:** `0.6.1`
+- **Última actualización:** `2026-12-16`
 - **Ubicación:** `docs/IMPLEMENTATION-PLAN.md`
 
 ---
@@ -40,8 +40,8 @@ Este documento define la hoja de ruta estructurada para construir el sistema int
 
 | Clasificación | Iniciativas / Módulos comprendidos | Estado actual | Gate asociado |
 | :--- | :--- | :--- | :--- |
-| **Pre-Implementación (Descubrimiento y Arquitectura)** | `GATE-01`, `GATE-02` y `GATE-03` aprobados (`2026-12-15`). Todas las reglas de negocio del MVP (`OQ-001`..`008`, `PROP-OQ-004`, `PROP-OQ-006`, `DEC-012`) y el diseño técnico (`SYSTEM-ARCHITECTURE.md`, `DATABASE-DESIGN.md`, `RBAC-MATRIX.md`, `API-CONTRACTS.md`, `SCREEN-INVENTORY.md`) están cerrados. Siguiente paso habilitado: **Diseño UX/UI en Stitch y fundación técnica (`GATE-04`)**. | `GATE-01..03: APPROVED` / `GATE-04: PENDING` | `GATE-01` a `GATE-04` |
-| **Fase 1 — MVP (Sutiaba)** | Organización/Establecimientos aislados, RBAC (3 roles oficiales), Configuraciones, Clientes/Domicilios, Ubicaciones/Coincidencias, Catálogos/Precios, Pedidos/Ventas, Inventario/Kardex, Compras/Abastecimiento, Motorizados/Distribución, Comisiones/Liquidaciones, Caja presencial (`C$`/`USD` efectivo y débito POS), Dashboard y **Reportes/Exportaciones CSV (`PROP-002`) y PDF (`DEC-011`)**. | `CONFIRMED` en alcance (Código no iniciado) | `GATE-05` |
+| **Pre-Implementación (Descubrimiento, Arquitectura y Fundación)** | `GATE-01`, `GATE-02`, `GATE-03` y `GATE-04` (`04A`, `04B`, `04C`) aprobados (`2026-12-15`). Todas las reglas de negocio del MVP (`OQ-001`..`008`, `PROP-OQ-004`, `PROP-OQ-006`, `DEC-012`), el diseño técnico, las 21 pantallas en Stitch y la fundación ejecutable están cerrados. | `GATE-01..04: APPROVED` | `GATE-01` a `GATE-04` |
+| **Fase 1 — MVP (Sutiaba)** | Organización/Establecimientos aislados, RBAC (3 roles oficiales), Configuraciones, Clientes/Domicilios, Ubicaciones/Coincidencias, Catálogos/Precios, Pedidos/Ventas, Inventario/Kardex, Compras/Abastecimiento, Motorizados/Distribución, Comisiones/Liquidaciones, Caja presencial (`C$`/`USD` efectivo y débito POS), Dashboard y **Reportes/Exportaciones CSV (`PROP-002`) y PDF (`DEC-011`)**. Esquema actual: **41 tablas** (40 MVP + `idempotency_keys` por `DEC-013`). | `EN EJECUCIÓN` (Ola 1 + `DEC-013` publicadas en `0da5e9c`; siguiente unidad: **Ola 2A**) | `GATE-05` (`PENDING`) |
 | **Segunda Fase A (Post-MVP)** | **Impresión Operativa de Ubicaciones:** ficha individual imprimible (dirección principal + referencias + responsable condicional), impresión de listados filtrados y exportación PDF de ubicaciones seleccionadas manualmente (`OQ-009`, `OQ-010` diferidas para no retrasar MVP). | `CONFIRMED` como futura (`OUT OF SCOPE` en MVP) | `GATE-06` |
 | **Segunda Fase B — Investigación Previa (Post-MVP)** | **Investigación y Afiliación de Pasarelas en Nicaragua:** validación directa con BAC Credomatic, LAFISE, BANPRO y otros PSP autorizados ante el BCN sobre afiliación a nombre del comercio, costos vigentes y manuales oficiales (`OQ-011`..`015` diferidas a Fase 2). | `PENDING` (Ningún proveedor seleccionado) | `GATE-07` |
 | **Segunda Fase B — Implementación (Post-MVP)** | **Pagos Electrónicos en Línea:** cobro en línea con tarjeta bajo máquina de estados desacoplada e idempotente (`PROP-003`), cero almacenamiento de PAN/CVV/credenciales, confirmación exclusiva vía respuesta autenticada, referencias, conciliación y comprobantes PDF. | `CONFIRMED` como futura (`OUT OF SCOPE` en MVP; bloqueada por `GATE-07`) | Posterior a `GATE-07` |
@@ -51,7 +51,7 @@ Este documento define la hoja de ruta estructurada para construir el sistema int
 
 ## 4. Plan detallado por etapas
 
-### Etapa 0 — Cierre de Reglas MVP, Diseño de Arquitectura y Validación UX/UI (`GATE-01..03: APPROVED` / `GATE-04: PENDING`)
+### Etapa 0 — Cierre de Reglas MVP, Diseño de Arquitectura y Validación UX/UI (`GATE-01..04: APPROVED`)
 
 **Objetivo:** Completar las definiciones funcionales, arquitectónicas y visuales del MVP sobre el stack aprobado (`PROP-001`) antes de construir los módulos de negocio.
 
@@ -67,7 +67,7 @@ Este documento define la hoja de ruta estructurada para construir el sistema int
 
 ---
 
-### Etapa 1 — MVP (Ola 1): Núcleo Multi-Establecimiento, RBAC, Configuraciones y Catálogos (`CONFIRMED` en alcance)
+### Etapa 1 — MVP (Ola 1 + `DEC-013`): Núcleo Multi-Establecimiento, RBAC, Configuraciones, Catálogos e Idempotencia (`IMPLEMENTADA Y PUBLICADA — 0da5e9c`)
 
 **Objetivo:** Construir los cimientos transversales de identidad, aislamiento por establecimiento, parametrización administrativa y catálogos maestros.
 
@@ -81,12 +81,14 @@ Este documento define la hoja de ruta estructurada para construir el sistema int
   - Administración exclusiva por `Administrador General` del porcentaje de comisión (`10 %` inicial) y del tipo de cambio manual `USD`/`NIO`, con validación contra negativos y bitácora de auditoría.
 - **Catálogos y Precios (`RF-CAT-01`, `RF-CAT-02`):**
   - Gestión exclusiva por `Administrador General` de productos, marcas, presentaciones y precios propios del establecimiento.
+- **Infraestructura de Idempotencia (`DEC-013 V2`, `CONFIRMED` `2026-12-16` — `0da5e9c`):**
+  - Tabla técnica `idempotency_keys` (41.ª tabla en PostgreSQL) y servicio transversal `IdempotencyModule`/`IdempotencyService` persistente y transaccional integrado inicialmente en IAM y obligatorio para operaciones críticas de Olas 2–4.
 
 ---
 
-### Etapa 2 — MVP (Ola 2): Clientes, Ubicaciones, Pedidos y Distribución (`CONFIRMED` en alcance)
+### Etapa 2 — MVP (Ola 2): Clientes, Ubicaciones, Pedidos y Distribución (`SIGUIENTE ETAPA — INICIANDO OLA 2A`)
 
-**Objetivo:** Habilitar el flujo comercial completo desde la recepción del pedido hasta la entrega registrada por el motorizado.
+**Objetivo:** Habilitar el flujo comercial completo en dos sub-olas controladas: **Ola 2A** (Clientes, Teléfonos, Barrios, Ubicaciones y Motor `PROP-OQ-006` + `SCR-07`/`SCR-08`) y **Ola 2B** (Pedidos, Recepción rápida `SCR-04`, Despacho `SCR-05`/`SCR-06` y Operación Móvil `SCR-18..20`).
 
 - **Clientes y Domicilios (`RF-CLI-01`, `RF-CLI-02`):**
   - Alta y consulta de cartera de clientes propia del establecimiento (`Administrador General` y `Contabilidad`) y asociación con domicilios de entrega.
