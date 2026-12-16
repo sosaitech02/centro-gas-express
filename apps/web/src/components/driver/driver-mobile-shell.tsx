@@ -62,7 +62,10 @@ export function DriverMobileShell({ children }: DriverMobileShellProps) {
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-[430px] flex-col bg-[var(--background)]">
       {/* Encabezado compacto 56px alto contraste */}
-      <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--card)] px-4">
+      <header
+        data-testid="driver-mobile-header"
+        className="sticky top-0 z-20 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--card)] px-4"
+      >
         <div className="min-w-0">
           <p className="truncate font-heading text-sm font-bold leading-tight text-[var(--foreground)]">
             {session.user.fullName}{' '}
@@ -90,8 +93,8 @@ export function DriverMobileShell({ children }: DriverMobileShellProps) {
         </Button>
       </header>
 
-      {/* Contenido principal móvil */}
-      <main className="flex-1 space-y-4 p-4 pb-24">{children}</main>
+      {/* Contenido principal móvil con despeje claro bajo barra superior fija y sobre navegación inferior */}
+      <main className="flex-1 space-y-4 px-4 pt-5 pb-28">{children}</main>
 
       {/* Navegación inferior fija (2 pestañas, objetivos táctiles >= 48px) */}
       <nav

@@ -296,6 +296,61 @@ export function QuickOrderConsole() {
     return () => controller.abort();
   }, [loadBootstrapData]);
 
+  // Marcas disponibles para el filtro: unión de marcas activas del catálogo
+  // y marcas realmente presentes en los productos activos (evita omitir marcas con cilindros activos).
+  const filterBrands = React.useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        id: string;
+        name: string;
+        defaultColorHex: string | null;
+        hasCylinderProduct: boolean;
+      }
+    >();
+
+    const scopedProducts = selectedCategoryId
+      ? products.filter((p) => p.category.id === selectedCategoryId)
+      : products;
+
+    for (const product of scopedProducts) {
+      if (!product.brand) continue;
+      const existing = map.get(product.brand.id);
+      if (existing) {
+        if (product.tracksEmptyReturn) {
+          existing.hasCylinderProduct = true;
+        }
+      } else {
+        map.set(product.brand.id, {
+          id: product.brand.id,
+          name: product.brand.name,
+          defaultColorHex: product.brand.defaultColorHex,
+          hasCylinderProduct: product.tracksEmptyReturn,
+        });
+      }
+    }
+
+    if (!selectedCategoryId) {
+      for (const brand of brands) {
+        if (!map.has(brand.id)) {
+          map.set(brand.id, {
+            id: brand.id,
+            name: brand.name,
+            defaultColorHex: brand.defaultColorHex,
+            hasCylinderProduct: false,
+          });
+        }
+      }
+    }
+
+    return Array.from(map.values()).sort((a, b) => {
+      if (a.hasCylinderProduct !== b.hasCylinderProduct) {
+        return a.hasCylinderProduct ? -1 : 1;
+      }
+      return a.name.localeCompare(b.name, 'es');
+    });
+  }, [brands, products, selectedCategoryId]);
+
   // Productos filtrados por categoría y marca (cilindros primero para agilidad telefónica)
   const filteredProducts = React.useMemo(() => {
     return products
@@ -1058,8 +1113,8 @@ export function QuickOrderConsole() {
                   </div>
 
                   {/* Filtro rápido de Marca con chips rectangulares */}
-                  {brands.length > 0 ? (
-                    <div className="space-y-2">
+                  {filterBrands.length > 0 ? (
+                    <div className="space-y-2" data-testid="brand-filter-bar">
                       <span className="text-xs font-semibold uppercase tracking-wide text-[var(--muted-foreground)]">
                         Marca de cilindro
                       </span>
@@ -1076,12 +1131,13 @@ export function QuickOrderConsole() {
                         >
                           Todas las marcas
                         </button>
-                        {brands.map((brand) => {
+                        {filterBrands.map((brand) => {
                           const isSelected = selectedBrandId === brand.id;
                           return (
                             <button
                               key={brand.id}
                               type="button"
+                              data-testid={`brand-filter-${brand.name}`}
                               onClick={() =>
                                 setSelectedBrandId(isSelected ? '' : brand.id)
                               }
@@ -1135,7 +1191,11 @@ export function QuickOrderConsole() {
                                 <CylinderBrandChip
                                   brandName={product.brand?.name ?? product.category.name}
                                   sizeLabel={product.size?.label ?? null}
-                                  colorHex={product.brand?.defaultColorHex ?? null}
+                                  colorHex={
+                                    product.colorOverride ??
+                                    product.brand?.defaultColorHex ??
+                                    null
+                                  }
                                 />
                                 {primaryOpt?.unitPriceNio ? (
                                   <span className="cge-num text-sm font-bold text-[var(--foreground)]">
@@ -1363,7 +1423,9 @@ export function QuickOrderConsole() {
                                     }
                                     sizeLabel={line.product.size?.label ?? null}
                                     colorHex={
-                                      line.product.brand?.defaultColorHex ?? null
+                                      line.product.colorOverride ??
+                                      line.product.brand?.defaultColorHex ??
+                                      null
                                     }
                                   />
                                   <Badge variant="neutral">

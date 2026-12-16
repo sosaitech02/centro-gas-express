@@ -41,6 +41,7 @@ import {
   OrderStatusBadge,
   PARTICIPANT_ROLE_LABELS,
   SALE_MODE_LABELS,
+  sortOrderStatusHistory,
 } from './order-presentation';
 
 const AssignDeliveryModal = dynamic(
@@ -123,6 +124,11 @@ export function OrderDetailView({ orderId }: { orderId: string }) {
       setApproving(false);
     }
   }
+
+  const sortedStatusHistory = React.useMemo(
+    () => (order ? sortOrderStatusHistory(order.statusHistory) : []),
+    [order],
+  );
 
   if (loading && !order) {
     return (
@@ -587,13 +593,13 @@ export function OrderDetailView({ orderId }: { orderId: string }) {
             </div>
           </CardHeader>
           <CardContent className="p-4 sm:p-5">
-            {order.statusHistory.length === 0 ? (
+            {sortedStatusHistory.length === 0 ? (
               <p className="text-sm text-[var(--text-secondary)]">
                 Sin movimientos registrados.
               </p>
             ) : (
-              <ol className="space-y-3">
-                {order.statusHistory.map((entry) => (
+              <ol className="space-y-3" data-testid="order-status-history-list">
+                {sortedStatusHistory.map((entry) => (
                   <li
                     key={entry.id}
                     className="flex gap-3 border-l-2 border-[var(--border)] pl-3.5"

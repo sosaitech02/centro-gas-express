@@ -83,7 +83,7 @@ test.describe('Ola 2A — SCR-07 Clientes y SCR-08 Ubicaciones (PROP-OQ-006)', (
     await nbDialog.getByLabel(/Alias de búsqueda/).fill(`Sector ${RUN}, Reparto ${RUN}`);
     await nbDialog.getByRole('button', { name: 'Crear barrio' }).click();
     await expect(page.getByText(new RegExp(`Barrio "${nbName}" registrado`))).toBeVisible();
-    await expect(page.getByText(nbName)).toBeVisible();
+    await expect(page.getByText(nbName, { exact: true })).toBeVisible();
 
     // 2) Volver a Ubicaciones y crear ubicación base (dirección principal + referencias separadas)
     await page.getByRole('tab', { name: /^Ubicaciones/ }).click();

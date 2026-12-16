@@ -71,6 +71,17 @@ export function DriverDeliveryDetailView({
   const [confirmOpen, setConfirmOpen] = React.useState(false);
   const [incidentOpen, setIncidentOpen] = React.useState(false);
 
+  // Asegura que los banners de éxito/error queden siempre completamente visibles debajo del header fijo
+  React.useEffect(() => {
+    if (!successNotice && !errorMsg) return;
+    if (typeof window === 'undefined') return;
+    window.scrollTo({ top: 0, behavior: 'auto' });
+    const rafId = window.requestAnimationFrame(() => {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [successNotice, errorMsg]);
+
   React.useEffect(() => {
     if (!establishmentId || !deliveryId) return;
     const controller = new AbortController();
@@ -206,7 +217,11 @@ export function DriverDeliveryDetailView({
       </div>
 
       {successNotice ? (
-        <Alert variant="success">
+        <Alert
+          variant="success"
+          data-testid="driver-delivery-success-banner"
+          className="scroll-mt-20"
+        >
           <CheckCircle2
             className="mt-0.5 h-4 w-4 shrink-0"
             aria-hidden="true"
@@ -216,7 +231,11 @@ export function DriverDeliveryDetailView({
       ) : null}
 
       {errorMsg ? (
-        <Alert variant="danger">
+        <Alert
+          variant="danger"
+          data-testid="driver-delivery-error-banner"
+          className="scroll-mt-20"
+        >
           <AlertTriangle
             className="mt-0.5 h-4 w-4 shrink-0"
             aria-hidden="true"

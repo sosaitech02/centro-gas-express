@@ -17,6 +17,7 @@ import type {
   DriverAvailabilityStatus,
   OrderSourceChannel,
   OrderStatus,
+  OrderStatusHistoryItem,
   ParticipantRole,
   ProductPriceItem,
   SaleMode,
@@ -147,6 +148,97 @@ export function getStatusLabelByCode(code: string | null): string {
     return ORDER_STATUS_META[code as OrderStatus].label;
   }
   return code;
+}
+
+const STATUS_LIFECYCLE_RANK: Record<string, number> = {
+  PENDING_APPROVAL: 1,
+  APPROVED: 2,
+  ASSIGNED: 3,
+  IN_TRANSIT: 4,
+  DELIVERED: 5,
+  FAILED: 6,
+  CANCELLED: 7,
+};
+
+function lifecycleRank(status: string | null): number {
+  if (!status) return 0;
+  return STATUS_LIFECYCLE_RANK[status] ?? 99;
+}
+
+/**
+ * Ordenamiento cronológico y causal determinista para el historial de estados.
+ * - Ordena primero por `changedAt` ascendente.
+ * - Cuando varios eventos comparten exactamente el mismo `changedAt` (misma transacción BD,
+ *   ej. "Registrar y asignar"), encadena causalmente `fromStatus === null` -> transición cuyo
+ *   `fromStatus` coincide con el `toStatus` previo, con desempate estable por rango de ciclo de vida.
+ */
+export function sortOrderStatusHistory(
+  entries: OrderStatusHistoryItem[],
+): OrderStatusHistoryItem[] {
+  if (entries.length <= 1) return [...entries];
+
+  const byTime = new Map<number, OrderStatusHistoryItem[]>();
+  for (const entry of entries) {
+    const ts = Date.parse(entry.changedAt);
+    const key = Number.isNaN(ts) ? 0 : ts;
+    const bucket = byTime.get(key);
+    if (bucket) {
+      bucket.push(entry);
+    } else {
+      byTime.set(key, [entry]);
+    }
+  }
+
+  const sortedTimestamps = Array.from(byTime.keys()).sort((a, b) => a - b);
+  const ordered: OrderStatusHistoryItem[] = [];
+  let currentStatus: string | null = null;
+
+  const compareEntries = (
+    a: OrderStatusHistoryItem,
+    b: OrderStatusHistoryItem,
+  ): number => {
+    const aIsInitial = a.fromStatus === null ? 0 : 1;
+    const bIsInitial = b.fromStatus === null ? 0 : 1;
+    if (aIsInitial !== bIsInitial) return aIsInitial - bIsInitial;
+
+    const fromDiff = lifecycleRank(a.fromStatus) - lifecycleRank(b.fromStatus);
+    if (fromDiff !== 0) return fromDiff;
+
+    const toDiff = lifecycleRank(a.toStatus) - lifecycleRank(b.toStatus);
+    if (toDiff !== 0) return toDiff;
+
+    return a.id.localeCompare(b.id);
+  };
+
+  for (const ts of sortedTimestamps) {
+    const remaining = [...(byTime.get(ts) ?? [])];
+    while (remaining.length > 0) {
+      const chainMatches = remaining.filter(
+        (item) => item.fromStatus === currentStatus,
+      );
+      let chosen: OrderStatusHistoryItem;
+      if (chainMatches.length > 0) {
+        chainMatches.sort((a, b) => {
+          const toDiff = lifecycleRank(a.toStatus) - lifecycleRank(b.toStatus);
+          if (toDiff !== 0) return toDiff;
+          return a.id.localeCompare(b.id);
+        });
+        chosen = chainMatches[0];
+      } else {
+        remaining.sort(compareEntries);
+        chosen = remaining[0];
+      }
+
+      ordered.push(chosen);
+      currentStatus = chosen.toStatus;
+      const idx = remaining.indexOf(chosen);
+      if (idx >= 0) {
+        remaining.splice(idx, 1);
+      }
+    }
+  }
+
+  return ordered;
 }
 
 export function OrderStatusBadge({

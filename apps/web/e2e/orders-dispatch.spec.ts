@@ -93,6 +93,18 @@ test.describe('Ola 2B — SCR-04..06 Recepción/Despacho y SCR-18..20 App Móvil
     // Verificar ausencia de jerga técnica
     await assertNoTechnicalJargon(page, 'SCR-04 inicial');
 
+    // Verificar filtro de marcas de cilindros y chip real de ESO 100 lb (nunca "Genérica")
+    const brandBar = page.getByTestId('brand-filter-bar');
+    for (const brandName of ['TropiGas', 'PetroGas', 'Gas Z', 'ESO']) {
+      await expect(
+        brandBar.getByTestId(`brand-filter-${brandName}`),
+      ).toBeVisible();
+    }
+    const esoCard = page.getByTestId('product-option-GAS-ESO-100');
+    await expect(esoCard).toBeVisible();
+    await expect(esoCard).toContainText('ESO');
+    await expect(esoCard).not.toContainText('Genérica');
+
     // Verificar regla de negocio: en accesorio (Válvula), Intercambio está deshabilitado
     const accessoryBtn = page.getByTestId('product-option-ACC-GEN-VALV');
     await expect(accessoryBtn).toBeVisible();
@@ -155,6 +167,18 @@ test.describe('Ola 2B — SCR-04..06 Recepción/Despacho y SCR-18..20 App Móvil
     await expect(page.getByTestId('detail-additional-references')).toContainText(
       additionalRefsBase,
     );
+
+    // Verificar orden causal determinista del historial de estados (empate de changedAt en misma transacción)
+    const historyItems = page.locator(
+      '[data-testid="order-status-history-list"] > li',
+    );
+    await expect(historyItems).toHaveCount(3);
+    await expect(historyItems.nth(0)).toContainText('Pedido registrado');
+    await expect(historyItems.nth(1)).toContainText(
+      'Pendiente de aprobación → Aprobado',
+    );
+    await expect(historyItems.nth(2)).toContainText('Aprobado → Asignado');
+
     await assertNoTechnicalJargon(page, 'SCR-06 detalle');
     await assertNoHorizontalOverflow(page, 'SCR-06 1440x900');
     await maybeScreenshot(page, '04-scr06-detail-1440.png');
@@ -229,8 +253,10 @@ test.describe('Ola 2B — SCR-04..06 Recepción/Despacho y SCR-18..20 App Móvil
       page.getByTestId('driver-confirm-delivery-btn'),
     ).toBeVisible();
 
-    // Transición 2: Confirmar entrega (abre ModalDialog blindado anti-toque accidental)
-    await page.getByTestId('driver-confirm-delivery-btn').click();
+    // Transición 2: Confirmar entrega (simular scroll al botón inferior y abrir ModalDialog blindado)
+    const confirmBtn = page.getByTestId('driver-confirm-delivery-btn');
+    await confirmBtn.scrollIntoViewIfNeeded();
+    await confirmBtn.click();
     const confirmDialog = page.locator('dialog[open]');
     await expect(confirmDialog).toBeVisible();
 
@@ -239,6 +265,25 @@ test.describe('Ola 2B — SCR-04..06 Recepción/Despacho y SCR-18..20 App Móvil
     await expect(confirmDialog).toBeVisible();
 
     await page.getByTestId('modal-confirm-delivered-btn').click();
+    const successBanner = page.getByTestId('driver-delivery-success-banner');
+    await expect(successBanner).toBeVisible();
+    await expect(successBanner).toContainText(
+      'Entrega confirmada correctamente.',
+    );
+
+    // Verificar que el banner verde inicia estrictamente debajo del header fijo (sin recorte)
+    const headerBox = await page
+      .getByTestId('driver-mobile-header')
+      .boundingBox();
+    const bannerBox = await successBanner.boundingBox();
+    expect(headerBox).not.toBeNull();
+    expect(bannerBox).not.toBeNull();
+    expect(
+      bannerBox!.y,
+      `Banner recortado bajo header fijo: banner.y=${bannerBox!.y}, header.bottom=${headerBox!.y + headerBox!.height}`,
+    ).toBeGreaterThanOrEqual(headerBox!.y + headerBox!.height);
+    await maybeScreenshot(page, '08-scr19-driver-delivered-banner-375.png');
+
     await expect(page.getByText('Entrega completada')).toBeVisible();
     await expect(
       page.getByTestId('driver-delivered-duration-total'),
