@@ -219,7 +219,7 @@ export const BACKOFFICE_NAV_GROUPS: BackofficeNavGroup[] = [
         group: 'Administración',
         icon: 'users',
         requiredPermission: PERMISSIONS.IAM_USERS_READ,
-        waveLabel: 'Ola 1A.3',
+        waveLabel: null,
         navigable: true,
       },
       {
@@ -230,7 +230,7 @@ export const BACKOFFICE_NAV_GROUPS: BackofficeNavGroup[] = [
         group: 'Administración',
         icon: 'audit',
         requiredPermission: PERMISSIONS.AUDIT_LOGS_READ,
-        waveLabel: 'Ola 1A.3',
+        waveLabel: null,
         navigable: true,
       },
       {

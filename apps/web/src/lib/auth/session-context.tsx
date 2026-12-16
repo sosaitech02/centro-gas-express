@@ -1,7 +1,11 @@
 'use client';
 
 import * as React from 'react';
-import { authApi } from '@/lib/api/client';
+import {
+  authApi,
+  configureAuthClientBridge,
+  refreshAccessTokenSingleFlight,
+} from '@/lib/api/client';
 import type { AuthSessionData, EstablishmentSummary } from '@/lib/api/types';
 
 interface SessionContextValue {
@@ -29,8 +33,8 @@ function hydrateSessionOnce(): Promise<{
   if (!inFlightHydration) {
     inFlightHydration = (async () => {
       try {
-        const refreshed = await authApi.refresh();
-        const token = refreshed.data.accessToken;
+        const token = await refreshAccessTokenSingleFlight();
+        if (!token) return null;
         const meRes = await authApi.me(token);
         return { token, session: meRes.data };
       } catch {
@@ -52,18 +56,39 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [accessToken, setAccessToken] = React.useState<string | null>(null);
   const [session, setSession] = React.useState<AuthSessionData | null>(null);
 
+  const tokenRef = React.useRef<string | null>(null);
+  tokenRef.current = accessToken;
+
+  // Conecta el cliente HTTP al estado en memoria de SessionProvider (único mecanismo de refresh)
+  React.useEffect(() => {
+    configureAuthClientBridge({
+      getAccessToken: () => tokenRef.current,
+      onTokenRefreshed: (newToken) => {
+        tokenRef.current = newToken;
+        setAccessToken(newToken);
+      },
+      onSessionExpired: () => {
+        tokenRef.current = null;
+        setAccessToken(null);
+        setSession(null);
+        setStatus('unauthenticated');
+      },
+    });
+  }, []);
+
   // Hidrata la sesión mediante cookie HttpOnly refresh_token (sin secretos en localStorage).
-  // Single-flight evita doble POST /auth/refresh bajo React StrictMode en desarrollo.
   React.useEffect(() => {
     let active = true;
     async function hydrate() {
       const result = await hydrateSessionOnce();
       if (!active) return;
       if (result) {
+        tokenRef.current = result.token;
         setAccessToken(result.token);
         setSession(result.session);
         setStatus('authenticated');
       } else {
+        tokenRef.current = null;
         setAccessToken(null);
         setSession(null);
         setStatus('unauthenticated');
@@ -83,6 +108,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       permissions: res.data.permissions,
       driverProfile: res.data.driverProfile,
     };
+    tokenRef.current = res.data.accessToken;
     setAccessToken(res.data.accessToken);
     setSession(nextSession);
     setStatus('authenticated');
@@ -91,27 +117,29 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
 
   const logout = React.useCallback(async () => {
     try {
-      if (accessToken) {
-        await authApi.logout(accessToken);
+      if (tokenRef.current) {
+        await authApi.logout(tokenRef.current);
       }
     } finally {
+      tokenRef.current = null;
       setAccessToken(null);
       setSession(null);
       setStatus('unauthenticated');
     }
-  }, [accessToken]);
+  }, []);
 
   const changePassword = React.useCallback(
     async (currentPassword: string, newPassword: string) => {
-      if (!accessToken) {
+      if (!tokenRef.current) {
         throw new Error('Sesión no autenticada.');
       }
-      await authApi.changePassword(accessToken, currentPassword, newPassword);
+      await authApi.changePassword(tokenRef.current, currentPassword, newPassword);
+      tokenRef.current = null;
       setAccessToken(null);
       setSession(null);
       setStatus('unauthenticated');
     },
-    [accessToken],
+    [],
   );
 
   const hasPermission = React.useCallback(

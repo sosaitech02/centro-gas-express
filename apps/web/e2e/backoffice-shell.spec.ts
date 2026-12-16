@@ -1,9 +1,14 @@
-import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
-import { join, resolve } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { join } from 'node:path';
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 
 const SCREENSHOT_DIR = process.env.E2E_SCREENSHOT_DIR ?? '';
+
+// REQUISITO DEL ENTORNO E2E: la API debe arrancar con AUTH_LOGIN_THROTTLE_LIMIT elevado.
+// El valor por defecto (10/min) provoca 429 durante la suite. No se modifica el límite de
+// producción, los guards ni la configuración de seguridad: solo la variable del proceso E2E.
+const API_BASE_URL = process.env.E2E_API_URL ?? 'http://localhost:3001/api/v1';
 
 async function maybeScreenshot(page: Page, filename: string): Promise<void> {
   if (!SCREENSHOT_DIR) return;
@@ -29,21 +34,57 @@ async function assertNoHorizontalOverflow(page: Page, label: string): Promise<vo
   ).toBeLessThanOrEqual(metrics.innerWidth);
 }
 
-function setUserMustChangePassword(username: string, value: boolean): void {
-  const apiDir = resolve(__dirname, '../../api');
-  const script = [
-    `const { PrismaClient } = require('@prisma/client');`,
-    `(async () => {`,
-    `  const p = new PrismaClient();`,
-    `  try {`,
-    `    await p.user.update({ where: { username: ${JSON.stringify(username)} }, data: { mustChangePassword: ${String(value)} } });`,
-    `  } finally { await p.$disconnect(); }`,
-    `})();`,
-  ].join(' ');
-  execFileSync(process.execPath, ['-e', script], {
-    cwd: apiDir,
-    stdio: 'pipe',
+interface TemporaryPasswordFixture {
+  userId: string;
+  username: string;
+  temporaryPassword: string;
+  adminToken: string;
+}
+
+/**
+ * Crea un usuario temporal EXCLUSIVAMENTE a través de la API real que apunta a la base E2E
+ * aislada. No se escribe de forma directa en PostgreSQL, no se muta ningún usuario del seed
+ * y nunca se toca la base de desarrollo (la API E2E se arranca con DATABASE_URL=cge_sutiaba_e2e).
+ * El usuario nace con mustChangePassword=true, que es el comportamiento real del producto.
+ */
+async function createTemporaryUserWithForcedPasswordChange(
+  request: APIRequestContext,
+): Promise<TemporaryPasswordFixture> {
+  const loginResponse = await request.post(`${API_BASE_URL}/auth/login`, {
+    data: { username: 'admin.sutiaba', password: 'CgeAdmin2026!' },
   });
+  expect(loginResponse.status(), 'Login admin para preparar el fixture E2E').toBe(200);
+  const adminToken = (await loginResponse.json()).data.accessToken as string;
+
+  const username = `temp.cambio.${Date.now()}`;
+  const createResponse = await request.post(`${API_BASE_URL}/users`, {
+    headers: {
+      Authorization: `Bearer ${adminToken}`,
+      'Idempotency-Key': randomUUID(),
+    },
+    data: {
+      username,
+      fullName: 'Temporal Cambio Obligatorio',
+      role: 'ACCOUNTING',
+    },
+  });
+  expect(createResponse.status(), 'Alta del usuario temporal en la base E2E').toBe(201);
+
+  const created = (await createResponse.json()).data;
+  expect(created.mustChangePassword, 'El usuario nuevo debe exigir cambio de contraseña').toBe(
+    true,
+  );
+  expect(
+    typeof created.temporaryPassword,
+    'El alta debe devolver la contraseña temporal una sola vez',
+  ).toBe('string');
+
+  return {
+    userId: created.user.id as string,
+    username,
+    temporaryPassword: created.temporaryPassword as string,
+    adminToken,
+  };
 }
 
 test.describe('Ola 1A.1 — BackofficeShell, Navegación Responsive y Protección de Rutas', () => {
@@ -296,11 +337,14 @@ test.describe('Ola 1A.1 — BackofficeShell, Navegación Responsive y Protecció
 
   test('6. Usuario con mustChangePassword redirige a /change-password y no puede eludir el control en acceso directo ni recarga', async ({
     page,
+    request,
   }) => {
-    setUserMustChangePassword('contabilidad.sutiaba', true);
+    // Fixture creado por la API real en la base E2E: usuario nuevo con mustChangePassword=true
+    // y contraseña temporal de un solo uso. No se mutan usuarios del seed ni de desarrollo.
+    const fixture = await createTemporaryUserWithForcedPasswordChange(request);
     try {
       await page.setViewportSize({ width: 1440, height: 900 });
-      await loginAs(page, 'contabilidad.sutiaba', 'CgeContab2026!');
+      await loginAs(page, fixture.username, fixture.temporaryPassword);
       await expect(page).toHaveURL(/\/change-password$/);
       await expect(page.getByRole('heading', { name: 'Actualiza tu contraseña' })).toBeVisible();
       await maybeScreenshot(page, '10-must-change-password.png');
@@ -316,7 +360,14 @@ test.describe('Ola 1A.1 — BackofficeShell, Navegación Responsive y Protecció
       await page.goto('/users');
       await expect(page).toHaveURL(/\/change-password$/);
     } finally {
-      setUserMustChangePassword('contabilidad.sutiaba', false);
+      // Limpieza garantizada: la cuenta temporal se desactiva incluso si la aserción falla.
+      // La base E2E completa se elimina al finalizar la validación.
+      await request
+        .patch(`${API_BASE_URL}/users/${fixture.userId}/deactivate`, {
+          headers: { Authorization: `Bearer ${fixture.adminToken}` },
+          data: { reason: 'Limpieza automática E2E' },
+        })
+        .catch(() => undefined);
     }
   });
 });
