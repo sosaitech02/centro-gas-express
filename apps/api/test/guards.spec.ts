@@ -28,6 +28,7 @@ function buildUser(role: UserRole, overrides?: Partial<AuthenticatedUser>): Auth
     establishmentIds: ['est-sutiaba-uuid'],
     defaultEstablishmentId: 'est-sutiaba-uuid',
     driverId: role === UserRole.DRIVER ? 'driver-1' : null,
+    sessionId: 'session-1',
     permissions: getPermissionsForRole(role),
     ...overrides,
   };

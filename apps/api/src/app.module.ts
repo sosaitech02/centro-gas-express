@@ -4,6 +4,7 @@ import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { validateEnvConfig } from './common/config/env.validation';
 import { GlobalExceptionFilter } from './common/filters/global-exception.filter';
+import { IdempotencyModule } from './common/idempotency/idempotency.module';
 import { EstablishmentContextGuard } from './common/guards/establishment-context.guard';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 import { MustChangePasswordGuard } from './common/guards/must-change-password.guard';
@@ -40,6 +41,7 @@ import { ReportsModule } from './modules/reports/reports.module';
       ],
     }),
     PrismaModule,
+    IdempotencyModule,
     AuditModule,
     HealthModule,
     IamModule,

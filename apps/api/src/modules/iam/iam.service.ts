@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
+import type { Prisma } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { getPermissionsForRole } from '../../common/constants/permissions';
@@ -19,10 +20,18 @@ import { AuditService } from '../audit/audit.service';
 import type { ChangePasswordDto } from './dto/change-password.dto';
 import type { LoginDto } from './dto/login.dto';
 
-interface RequestMeta {
+export interface RequestMeta {
   requestId: string;
   ipAddress?: string;
   userAgent?: string;
+}
+
+interface LockedRefreshRow {
+  id: string;
+  user_id: string;
+  revoked_at: Date | null;
+  revocation_reason: string | null;
+  expires_at: Date;
 }
 
 @Injectable()
@@ -54,7 +63,12 @@ export class IamService {
           },
         },
         driverProfile: {
-          select: { id: true, driverCode: true, vehiclePlate: true, motoCylinderCapacity: true },
+          select: {
+            id: true,
+            driverCode: true,
+            vehiclePlate: true,
+            motoCylinderCapacity: true,
+          },
         },
       },
     });
@@ -68,49 +82,7 @@ export class IamService {
         metadata: {
           identifier,
           reason: 'USER_NOT_FOUND',
-          ip: meta.ipAddress,
-          userAgent: meta.userAgent,
-        },
-        requestId: meta.requestId,
-      });
-      throw new UnauthorizedException({
-        errorCode: 'INVALID_CREDENTIALS',
-        message: 'Credenciales inválidas. Verifica tu usuario y contraseña.',
-      });
-    }
-
-    if (!user.isActive) {
-      await this.audit.record({
-        actorUserId: user.id,
-        actorRole: user.role,
-        module: 'iam',
-        entityType: 'user',
-        entityId: user.id,
-        action: 'LOGIN_FAILED',
-        metadata: {
-          reason: 'ACCOUNT_INACTIVE',
-          ip: meta.ipAddress,
-          userAgent: meta.userAgent,
-        },
-        requestId: meta.requestId,
-      });
-      throw new ForbiddenException({
-        errorCode: 'ACCOUNT_INACTIVE',
-        message: 'Tu cuenta se encuentra desactivada. Contacta al Administrador General.',
-      });
-    }
-
-    const passwordValid = await bcrypt.compare(dto.password, user.passwordHash);
-    if (!passwordValid) {
-      await this.audit.record({
-        actorUserId: user.id,
-        actorRole: user.role,
-        module: 'iam',
-        entityType: 'user',
-        entityId: user.id,
-        action: 'LOGIN_FAILED',
-        metadata: {
-          reason: 'WRONG_PASSWORD',
+          result: 'FAILED',
           ip: meta.ipAddress,
           userAgent: meta.userAgent,
         },
@@ -129,10 +101,56 @@ export class IamService {
       slug: ue.establishment.slug,
       isDefault: ue.isDefault,
     }));
-
     const establishmentIds = establishments.map((e) => e.id);
     const defaultEstablishmentId =
       establishments.find((e) => e.isDefault)?.id ?? establishmentIds[0] ?? null;
+
+    if (!user.isActive) {
+      await this.audit.record({
+        establishmentId: defaultEstablishmentId,
+        actorUserId: user.id,
+        actorRole: user.role,
+        module: 'iam',
+        entityType: 'user',
+        entityId: user.id,
+        action: 'LOGIN_FAILED',
+        metadata: {
+          reason: 'ACCOUNT_INACTIVE',
+          result: 'FAILED',
+          ip: meta.ipAddress,
+          userAgent: meta.userAgent,
+        },
+        requestId: meta.requestId,
+      });
+      throw new ForbiddenException({
+        errorCode: 'ACCOUNT_INACTIVE',
+        message: 'Tu cuenta se encuentra desactivada. Contacta al Administrador General.',
+      });
+    }
+
+    const passwordValid = await bcrypt.compare(dto.password, user.passwordHash);
+    if (!passwordValid) {
+      await this.audit.record({
+        establishmentId: defaultEstablishmentId,
+        actorUserId: user.id,
+        actorRole: user.role,
+        module: 'iam',
+        entityType: 'user',
+        entityId: user.id,
+        action: 'LOGIN_FAILED',
+        metadata: {
+          reason: 'WRONG_PASSWORD',
+          result: 'FAILED',
+          ip: meta.ipAddress,
+          userAgent: meta.userAgent,
+        },
+        requestId: meta.requestId,
+      });
+      throw new UnauthorizedException({
+        errorCode: 'INVALID_CREDENTIALS',
+        message: 'Credenciales inválidas. Verifica tu usuario y contraseña.',
+      });
+    }
 
     const { accessToken, refreshToken, refreshMaxAgeMs } = await this.issueTokenPair(
       {
@@ -152,7 +170,7 @@ export class IamService {
       entityType: 'user',
       entityId: user.id,
       action: 'LOGIN_SUCCESS',
-      metadata: { ip: meta.ipAddress, userAgent: meta.userAgent },
+      metadata: { result: 'SUCCESS', ip: meta.ipAddress, userAgent: meta.userAgent },
       requestId: meta.requestId,
     });
 
@@ -203,64 +221,107 @@ export class IamService {
     }
 
     const tokenHash = this.hashToken(rawRefreshToken);
-    const stored = await this.prisma.refreshToken.findUnique({
-      where: { tokenHash },
-      include: {
-        user: {
-          include: {
-            userEstablishments: {
-              where: { isActive: true, establishment: { isActive: true } },
-              select: { establishmentId: true, isDefault: true },
-            },
+
+    // Transacción con bloqueo de fila FOR UPDATE para serializar refresh simultáneos
+    // y garantizar rotación de un solo uso + detección determinista de reutilización.
+    const outcome = await this.prisma.$transaction(async (tx) => {
+      const rows = await tx.$queryRaw<LockedRefreshRow[]>`
+        SELECT id, user_id, revoked_at, revocation_reason, expires_at
+        FROM refresh_tokens
+        WHERE token_hash = ${tokenHash}
+        FOR UPDATE
+      `;
+
+      const locked = rows[0] ?? null;
+      if (!locked) {
+        return { kind: 'REVOKED' as const };
+      }
+
+      const user = await tx.user.findUnique({
+        where: { id: locked.user_id },
+        select: {
+          id: true,
+          username: true,
+          role: true,
+          isActive: true,
+          userEstablishments: {
+            where: { isActive: true, establishment: { isActive: true } },
+            select: { establishmentId: true, isDefault: true },
           },
         },
-      },
-    });
-
-    if (!stored) {
-      throw new UnauthorizedException({
-        errorCode: 'REFRESH_TOKEN_REVOKED',
-        message: 'La sesión fue revocada o expiró. Inicia sesión nuevamente.',
       });
-    }
 
-    // Detección de reutilización de Refresh Token (Reuse Detection):
-    // Si un token ya rotado/revocado vuelve a presentarse, revocamos todas las
-    // sesiones activas del usuario y registramos un evento de alerta en audit_logs.
-    if (stored.revokedAt !== null) {
-      const revokedSessions = await this.prisma.refreshToken.updateMany({
-        where: {
-          userId: stored.userId,
-          revokedAt: null,
-        },
-        data: {
-          revokedAt: new Date(),
-          revocationReason: 'TOKEN_REUSE_DETECTED',
-        },
-      });
+      if (!user) {
+        return { kind: 'REVOKED' as const };
+      }
 
       const defaultEstId =
-        stored.user.userEstablishments.find((ue) => ue.isDefault)?.establishmentId ??
-        stored.user.userEstablishments[0]?.establishmentId ??
+        user.userEstablishments.find((ue) => ue.isDefault)?.establishmentId ??
+        user.userEstablishments[0]?.establishmentId ??
         null;
 
-      await this.audit.record({
-        establishmentId: defaultEstId,
-        actorUserId: stored.userId,
-        actorRole: stored.user.role,
-        module: 'iam',
-        entityType: 'refresh_token',
-        entityId: stored.id,
-        action: 'REFRESH_TOKEN_REUSE_DETECTED',
-        metadata: {
-          previousRevocationReason: stored.revocationReason,
-          revokedActiveSessionsCount: revokedSessions.count,
-          ip: meta.ipAddress,
-          userAgent: meta.userAgent,
+      // Detección de reutilización de Refresh Token (incluyendo refresh concurrente duplicado)
+      if (locked.revoked_at !== null) {
+        const revokedSessions = await tx.refreshToken.updateMany({
+          where: { userId: locked.user_id, revokedAt: null },
+          data: {
+            revokedAt: new Date(),
+            revocationReason: 'TOKEN_REUSE_DETECTED',
+          },
+        });
+
+        await this.audit.record(
+          {
+            establishmentId: defaultEstId,
+            actorUserId: locked.user_id,
+            actorRole: user.role,
+            module: 'iam',
+            entityType: 'refresh_token',
+            entityId: locked.id,
+            action: 'REFRESH_TOKEN_REUSE_DETECTED',
+            metadata: {
+              previousRevocationReason: locked.revocation_reason,
+              revokedActiveSessionsCount: revokedSessions.count,
+              result: 'BLOCKED',
+              ip: meta.ipAddress,
+              userAgent: meta.userAgent,
+            },
+            requestId: meta.requestId,
+          },
+          tx,
+        );
+
+        return { kind: 'REUSE_DETECTED' as const };
+      }
+
+      if (locked.expires_at.getTime() <= Date.now() || !user.isActive) {
+        return { kind: 'REVOKED' as const };
+      }
+
+      await tx.refreshToken.update({
+        where: { id: locked.id },
+        data: {
+          revokedAt: new Date(),
+          revocationReason: 'ROTATED',
         },
-        requestId: meta.requestId,
       });
 
+      const establishmentIds = user.userEstablishments.map((ue) => ue.establishmentId);
+      const issued = await this.issueTokenPair(
+        {
+          id: user.id,
+          username: user.username,
+          role: user.role,
+          establishmentIds,
+        },
+        meta,
+        tx,
+      );
+
+      return { kind: 'OK' as const, issued };
+    });
+
+    if (outcome.kind === 'REUSE_DETECTED') {
       throw new UnauthorizedException({
         errorCode: 'REFRESH_TOKEN_REVOKED',
         message:
@@ -268,53 +329,49 @@ export class IamService {
       });
     }
 
-    if (stored.expiresAt.getTime() <= Date.now() || !stored.user.isActive) {
+    if (outcome.kind !== 'OK') {
       throw new UnauthorizedException({
         errorCode: 'REFRESH_TOKEN_REVOKED',
         message: 'La sesión fue revocada o expiró. Inicia sesión nuevamente.',
       });
     }
 
-    await this.prisma.refreshToken.update({
-      where: { id: stored.id },
-      data: {
-        revokedAt: new Date(),
-        revocationReason: 'ROTATED',
-      },
-    });
-
-    const establishmentIds = stored.user.userEstablishments.map((ue) => ue.establishmentId);
-    const { accessToken, refreshToken, refreshMaxAgeMs } = await this.issueTokenPair(
-      {
-        id: stored.user.id,
-        username: stored.user.username,
-        role: stored.user.role,
-        establishmentIds,
-      },
-      meta,
-    );
-
-    return { accessToken, refreshToken, refreshMaxAgeMs };
+    return outcome.issued;
   }
 
   async logout(user: AuthenticatedUser, rawRefreshToken: string | undefined, meta: RequestMeta) {
+    const now = new Date();
     if (rawRefreshToken) {
       const tokenHash = this.hashToken(rawRefreshToken);
       await this.prisma.refreshToken.updateMany({
         where: {
           userId: user.id,
-          tokenHash,
+          revokedAt: null,
+          OR: user.sessionId
+            ? [{ tokenHash }, { id: user.sessionId }]
+            : [{ tokenHash }],
+        },
+        data: {
+          revokedAt: now,
+          revocationReason: 'LOGOUT',
+        },
+      });
+    } else if (user.sessionId) {
+      await this.prisma.refreshToken.updateMany({
+        where: {
+          userId: user.id,
+          id: user.sessionId,
           revokedAt: null,
         },
         data: {
-          revokedAt: new Date(),
+          revokedAt: now,
           revocationReason: 'LOGOUT',
         },
       });
     } else {
       await this.prisma.refreshToken.updateMany({
         where: { userId: user.id, revokedAt: null },
-        data: { revokedAt: new Date(), revocationReason: 'LOGOUT_ALL' },
+        data: { revokedAt: now, revocationReason: 'LOGOUT_ALL' },
       });
     }
 
@@ -326,6 +383,7 @@ export class IamService {
       entityType: 'user',
       entityId: user.id,
       action: 'LOGOUT',
+      metadata: { result: 'SUCCESS', ip: meta.ipAddress, userAgent: meta.userAgent },
       requestId: meta.requestId,
     });
 
@@ -335,17 +393,29 @@ export class IamService {
   async getMe(user: AuthenticatedUser) {
     const dbUser = await this.prisma.user.findUniqueOrThrow({
       where: { id: user.id },
-      include: {
+      select: {
+        id: true,
+        username: true,
+        email: true,
+        fullName: true,
+        role: true,
+        mustChangePassword: true,
         userEstablishments: {
           where: { isActive: true, establishment: { isActive: true } },
-          include: {
+          select: {
+            isDefault: true,
             establishment: {
               select: { id: true, code: true, name: true, slug: true },
             },
           },
         },
         driverProfile: {
-          select: { id: true, driverCode: true, vehiclePlate: true, motoCylinderCapacity: true },
+          select: {
+            id: true,
+            driverCode: true,
+            vehiclePlate: true,
+            motoCylinderCapacity: true,
+          },
         },
       },
     });
@@ -379,7 +449,10 @@ export class IamService {
       });
     }
 
-    const dbUser = await this.prisma.user.findUniqueOrThrow({ where: { id: user.id } });
+    const dbUser = await this.prisma.user.findUniqueOrThrow({
+      where: { id: user.id },
+      select: { id: true, passwordHash: true },
+    });
     const matches = await bcrypt.compare(dto.currentPassword, dbUser.passwordHash);
     if (!matches) {
       throw new UnauthorizedException({
@@ -390,32 +463,35 @@ export class IamService {
 
     const newHash = await bcrypt.hash(dto.newPassword, 12);
 
-    await this.prisma.$transaction([
-      this.prisma.user.update({
+    await this.prisma.$transaction(async (tx) => {
+      await tx.user.update({
         where: { id: user.id },
         data: {
           passwordHash: newHash,
           mustChangePassword: false,
         },
-      }),
-      this.prisma.refreshToken.updateMany({
+      });
+      await tx.refreshToken.updateMany({
         where: { userId: user.id, revokedAt: null },
         data: {
           revokedAt: new Date(),
           revocationReason: 'PASSWORD_CHANGED',
         },
-      }),
-    ]);
-
-    await this.audit.record({
-      establishmentId: user.defaultEstablishmentId,
-      actorUserId: user.id,
-      actorRole: user.role,
-      module: 'iam',
-      entityType: 'user',
-      entityId: user.id,
-      action: 'PASSWORD_CHANGED',
-      requestId: meta.requestId,
+      });
+      await this.audit.record(
+        {
+          establishmentId: user.defaultEstablishmentId,
+          actorUserId: user.id,
+          actorRole: user.role,
+          module: 'iam',
+          entityType: 'user',
+          entityId: user.id,
+          action: 'PASSWORD_CHANGED',
+          metadata: { result: 'SUCCESS', ip: meta.ipAddress, userAgent: meta.userAgent },
+          requestId: meta.requestId,
+        },
+        tx,
+      );
     });
 
     return { passwordChanged: true };
@@ -429,11 +505,14 @@ export class IamService {
       establishmentIds: string[];
     },
     meta: RequestMeta,
+    tx?: Prisma.TransactionClient,
   ): Promise<{ accessToken: string; refreshToken: string; refreshMaxAgeMs: number }> {
     const accessSecret = this.config.getOrThrow<string>('JWT_ACCESS_SECRET');
     const refreshSecret = this.config.getOrThrow<string>('JWT_REFRESH_SECRET');
     const accessExpires = this.config.get<string>('JWT_ACCESS_EXPIRES_IN') ?? '15m';
     const refreshExpires = this.config.get<string>('JWT_REFRESH_EXPIRES_IN') ?? '7d';
+
+    const sessionId = randomUUID();
 
     const accessPayload: JwtPayload = {
       sub: subject.id,
@@ -441,6 +520,7 @@ export class IamService {
       role: subject.role,
       establishmentIds: subject.establishmentIds,
       type: 'access',
+      sid: sessionId,
     };
 
     const refreshPayload: JwtPayload = {
@@ -449,6 +529,7 @@ export class IamService {
       role: subject.role,
       establishmentIds: subject.establishmentIds,
       type: 'refresh',
+      sid: sessionId,
       jti: randomUUID(),
     };
 
@@ -465,8 +546,10 @@ export class IamService {
 
     const refreshMaxAgeMs = this.parseDurationMs(refreshExpires);
     const expiresAt = new Date(Date.now() + refreshMaxAgeMs);
-    await this.prisma.refreshToken.create({
+    const db = tx ?? this.prisma;
+    await db.refreshToken.create({
       data: {
+        id: sessionId,
         userId: subject.id,
         tokenHash: this.hashToken(refreshToken),
         expiresAt,

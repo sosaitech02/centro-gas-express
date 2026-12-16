@@ -260,7 +260,7 @@ describe('CGE API Fundación — Health, Auth JWT, RBAC y Seguridad (E2E)', () =
     expect(reuseAudit).not.toBeNull();
   });
 
-  it('Logout revoca el refresh token actual y limpia la cookie HttpOnly', async () => {
+  it('Logout revoca el refresh token actual, invalida el Access Token al instante (0s) y limpia la cookie HttpOnly', async () => {
     const agent = request.agent(app.getHttpServer());
 
     const loginRes = await agent
@@ -280,12 +280,49 @@ describe('CGE API Fundación — Health, Auth JWT, RBAC y Seguridad (E2E)', () =
     const clearedCookies = logoutRes.headers['set-cookie'] as unknown as string[];
     expect(clearedCookies?.some((c) => c.startsWith('cge_refresh_token=;'))).toBe(true);
 
+    // El mismo Access Token (aún dentro de 15m) queda revocado en 0 segundos gracias a sid -> refresh_tokens
+    const postLogoutMe = await request(app.getHttpServer())
+      .get('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(401);
+    expect(postLogoutMe.body.errorCode).toBe('SESSION_REVOKED');
+
     // Reutilizar la cookie cerrada debe fallar con 401
     await request(app.getHttpServer())
       .post('/api/v1/auth/refresh')
       .set('Cookie', initialCookie)
       .send({})
       .expect(401);
+  });
+
+  it('Refresh simultáneos con la misma cookie se serializan en PostgreSQL (solo 1 rota y el duplicado dispara reuse detection)', async () => {
+    const loginRes = await request(app.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({ username: 'motorizado.sutiaba', password: 'CgeMoto2026!' })
+      .expect(200);
+
+    const userId = loginRes.body.data.user.id as string;
+    const sharedCookie = loginRes.headers['set-cookie'] as unknown as string[];
+
+    const [resA, resB] = await Promise.all([
+      request(app.getHttpServer())
+        .post('/api/v1/auth/refresh')
+        .set('Cookie', sharedCookie)
+        .send({}),
+      request(app.getHttpServer())
+        .post('/api/v1/auth/refresh')
+        .set('Cookie', sharedCookie)
+        .send({}),
+    ]);
+
+    const statuses = [resA.status, resB.status].sort((a, b) => a - b);
+    expect(statuses).toEqual([200, 401]);
+
+    // Al dispararse reuse detection por la segunda solicitud concurrente, todas las sesiones quedan revocadas
+    const activeLeft = await prisma.refreshToken.count({
+      where: { userId, revokedAt: null },
+    });
+    expect(activeLeft).toBe(0);
   });
 });
 

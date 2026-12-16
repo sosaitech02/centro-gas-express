@@ -24,16 +24,26 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
   }
 
   async validate(payload: JwtPayload): Promise<AuthenticatedUser> {
-    if (payload.type !== 'access') {
+    if (payload.type !== 'access' || !payload.sid) {
       throw new UnauthorizedException({
         errorCode: 'INVALID_TOKEN_TYPE',
         message: 'El token proporcionado no es un token de acceso válido.',
       });
     }
 
+    // Lectura única por PK de usuario + sesión vinculada (refresh_tokens.id = payload.sid)
+    // Garantiza revocación inmediata (0s) ante logout, rotación, reuse detection,
+    // desactivación de cuenta, cambio de rol y restablecimiento/cambio de contraseña.
     const user = await this.prisma.user.findUnique({
       where: { id: payload.sub },
-      include: {
+      select: {
+        id: true,
+        username: true,
+        email: true,
+        fullName: true,
+        role: true,
+        isActive: true,
+        mustChangePassword: true,
         userEstablishments: {
           where: { isActive: true, establishment: { isActive: true } },
           select: { establishmentId: true, isDefault: true },
@@ -41,13 +51,26 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
         driverProfile: {
           select: { id: true },
         },
+        refreshTokens: {
+          where: { id: payload.sid },
+          select: { id: true, revokedAt: true, expiresAt: true },
+          take: 1,
+        },
       },
     });
 
-    if (!user || !user.isActive || user.role !== payload.role) {
+    const activeSession = user?.refreshTokens[0] ?? null;
+    if (
+      !user ||
+      !user.isActive ||
+      user.role !== payload.role ||
+      !activeSession ||
+      activeSession.revokedAt !== null ||
+      activeSession.expiresAt.getTime() <= Date.now()
+    ) {
       throw new UnauthorizedException({
         errorCode: 'SESSION_REVOKED',
-        message: 'Tu sesión no es válida o tu cuenta fue desactivada o modificada.',
+        message: 'Tu sesión no es válida, fue cerrada o tu cuenta fue modificada.',
       });
     }
 
@@ -67,6 +90,7 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
       establishmentIds,
       defaultEstablishmentId: defaultEst,
       driverId: user.driverProfile?.id ?? null,
+      sessionId: activeSession.id,
       permissions: getPermissionsForRole(user.role),
     };
   }

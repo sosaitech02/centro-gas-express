@@ -65,6 +65,15 @@ export class GlobalExceptionFilter implements ExceptionFilter {
           details = obj.details;
         }
       }
+    } else if (
+      typeof exception === 'object' &&
+      exception !== null &&
+      'type' in exception &&
+      (exception as { type?: string }).type === 'entity.too.large'
+    ) {
+      statusCode = HttpStatus.PAYLOAD_TOO_LARGE;
+      errorCode = 'PAYLOAD_TOO_LARGE';
+      message = 'El tamaño de la solicitud excede el límite permitido.';
     } else if (exception instanceof Prisma.PrismaClientKnownRequestError) {
       switch (exception.code) {
         case 'P2002':
@@ -122,6 +131,8 @@ export class GlobalExceptionFilter implements ExceptionFilter {
         return 'CONFLICT';
       case HttpStatus.UNPROCESSABLE_ENTITY:
         return 'UNPROCESSABLE_ENTITY';
+      case HttpStatus.PAYLOAD_TOO_LARGE:
+        return 'PAYLOAD_TOO_LARGE';
       case HttpStatus.TOO_MANY_REQUESTS:
         return 'TOO_MANY_REQUESTS';
       default:

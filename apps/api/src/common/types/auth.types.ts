@@ -8,6 +8,8 @@ export interface JwtPayload {
   role: UserRole;
   establishmentIds: string[];
   type: 'access' | 'refresh';
+  /** ID de la fila activa en refresh_tokens vinculada a esta sesión (revocación instantánea) */
+  sid?: string;
   jti?: string;
 }
 
@@ -29,6 +31,7 @@ export interface AuthenticatedUser {
   establishmentIds: string[];
   defaultEstablishmentId: string | null;
   driverId: string | null;
+  sessionId: string | null;
   permissions: Permission[];
 }
 
