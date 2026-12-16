@@ -8,7 +8,10 @@ import {
   Req,
   Res,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { Throttle } from '@nestjs/throttler';
 import type { Response } from 'express';
+import { resolveRefreshCookieOptions } from '../../common/config/env.validation';
 import { PERMISSIONS } from '../../common/constants/permissions';
 import { AllowPasswordChangePending } from '../../common/decorators/allow-password-change-pending.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -20,13 +23,27 @@ import { LoginDto } from './dto/login.dto';
 import { RefreshTokenDto } from './dto/refresh.dto';
 import { IamService } from './iam.service';
 
-const REFRESH_COOKIE_NAME = 'cge_refresh_token';
+export const REFRESH_COOKIE_NAME = 'cge_refresh_token';
+
+function parsePositiveIntEnv(raw: string | undefined, fallback: number): number {
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
+}
 
 @Controller('auth')
 export class IamController {
-  constructor(private readonly iamService: IamService) {}
+  constructor(
+    private readonly iamService: IamService,
+    private readonly config: ConfigService,
+  ) {}
 
   @Public()
+  @Throttle({
+    default: {
+      ttl: () => parsePositiveIntEnv(process.env.AUTH_LOGIN_THROTTLE_TTL_MS, 60_000),
+      limit: () => parsePositiveIntEnv(process.env.AUTH_LOGIN_THROTTLE_LIMIT, 10),
+    },
+  })
   @Post('login')
   @HttpCode(HttpStatus.OK)
   async login(
@@ -40,7 +57,7 @@ export class IamController {
       userAgent: req.header('user-agent'),
     });
 
-    this.setRefreshCookie(res, result.refreshToken);
+    this.setRefreshCookie(res, result.refreshToken, result.refreshMaxAgeMs);
 
     return {
       data: {
@@ -65,20 +82,25 @@ export class IamController {
     const cookies = (req.cookies ?? {}) as Record<string, string | undefined>;
     const rawToken = cookies[REFRESH_COOKIE_NAME] ?? dto.refreshToken;
 
-    const result = await this.iamService.refresh(rawToken, {
-      requestId: req.requestId,
-      ipAddress: req.ip,
-      userAgent: req.header('user-agent'),
-    });
+    try {
+      const result = await this.iamService.refresh(rawToken, {
+        requestId: req.requestId,
+        ipAddress: req.ip,
+        userAgent: req.header('user-agent'),
+      });
 
-    this.setRefreshCookie(res, result.refreshToken);
+      this.setRefreshCookie(res, result.refreshToken, result.refreshMaxAgeMs);
 
-    return {
-      data: {
-        accessToken: result.accessToken,
-      },
-      requestId: req.requestId,
-    };
+      return {
+        data: {
+          accessToken: result.accessToken,
+        },
+        requestId: req.requestId,
+      };
+    } catch (error) {
+      this.clearRefreshCookie(res);
+      throw error;
+    }
   }
 
   @AllowPasswordChangePending()
@@ -99,12 +121,7 @@ export class IamController {
       userAgent: req.header('user-agent'),
     });
 
-    res.clearCookie(REFRESH_COOKIE_NAME, {
-      httpOnly: true,
-      sameSite: 'lax',
-      secure: process.env.NODE_ENV === 'production',
-      path: '/api/v1/auth',
-    });
+    this.clearRefreshCookie(res);
 
     return {
       data: result,
@@ -141,12 +158,7 @@ export class IamController {
       userAgent: req.header('user-agent'),
     });
 
-    res.clearCookie(REFRESH_COOKIE_NAME, {
-      httpOnly: true,
-      sameSite: 'lax',
-      secure: process.env.NODE_ENV === 'production',
-      path: '/api/v1/auth',
-    });
+    this.clearRefreshCookie(res);
 
     return {
       data: result,
@@ -154,13 +166,27 @@ export class IamController {
     };
   }
 
-  private setRefreshCookie(res: Response, token: string): void {
-    res.cookie(REFRESH_COOKIE_NAME, token, {
-      httpOnly: true,
-      sameSite: 'lax',
-      secure: process.env.NODE_ENV === 'production',
-      path: '/api/v1/auth',
-      maxAge: 7 * 24 * 60 * 60 * 1000,
-    });
+  private setRefreshCookie(res: Response, token: string, maxAgeMs: number): void {
+    res.cookie(
+      REFRESH_COOKIE_NAME,
+      token,
+      resolveRefreshCookieOptions({
+        sameSiteEnv: this.config.get<string>('COOKIE_SAME_SITE'),
+        secureEnv: this.config.get<string>('COOKIE_SECURE'),
+        nodeEnv: this.config.get<string>('NODE_ENV'),
+        maxAgeMs,
+      }),
+    );
+  }
+
+  private clearRefreshCookie(res: Response): void {
+    res.clearCookie(
+      REFRESH_COOKIE_NAME,
+      resolveRefreshCookieOptions({
+        sameSiteEnv: this.config.get<string>('COOKIE_SAME_SITE'),
+        secureEnv: this.config.get<string>('COOKIE_SECURE'),
+        nodeEnv: this.config.get<string>('NODE_ENV'),
+      }),
+    );
   }
 }

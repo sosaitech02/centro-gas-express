@@ -41,7 +41,10 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       const raw = exception.getResponse();
 
       if (typeof raw === 'string') {
-        message = raw;
+        message =
+          statusCode === HttpStatus.TOO_MANY_REQUESTS
+            ? 'Demasiados intentos en poco tiempo. Espera un momento antes de volver a intentar.'
+            : raw;
         errorCode = this.defaultCodeForStatus(statusCode);
       } else if (typeof raw === 'object' && raw !== null) {
         const obj = raw as Record<string, unknown>;
@@ -119,6 +122,8 @@ export class GlobalExceptionFilter implements ExceptionFilter {
         return 'CONFLICT';
       case HttpStatus.UNPROCESSABLE_ENTITY:
         return 'UNPROCESSABLE_ENTITY';
+      case HttpStatus.TOO_MANY_REQUESTS:
+        return 'TOO_MANY_REQUESTS';
       default:
         return 'HTTP_ERROR';
     }

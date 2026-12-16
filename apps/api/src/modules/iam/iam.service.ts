@@ -65,7 +65,12 @@ export class IamService {
         module: 'iam',
         entityType: 'user',
         action: 'LOGIN_FAILED',
-        metadata: { identifier, reason: 'USER_NOT_FOUND', ip: meta.ipAddress },
+        metadata: {
+          identifier,
+          reason: 'USER_NOT_FOUND',
+          ip: meta.ipAddress,
+          userAgent: meta.userAgent,
+        },
         requestId: meta.requestId,
       });
       throw new UnauthorizedException({
@@ -82,7 +87,11 @@ export class IamService {
         entityType: 'user',
         entityId: user.id,
         action: 'LOGIN_FAILED',
-        metadata: { reason: 'ACCOUNT_INACTIVE', ip: meta.ipAddress },
+        metadata: {
+          reason: 'ACCOUNT_INACTIVE',
+          ip: meta.ipAddress,
+          userAgent: meta.userAgent,
+        },
         requestId: meta.requestId,
       });
       throw new ForbiddenException({
@@ -100,7 +109,11 @@ export class IamService {
         entityType: 'user',
         entityId: user.id,
         action: 'LOGIN_FAILED',
-        metadata: { reason: 'WRONG_PASSWORD', ip: meta.ipAddress },
+        metadata: {
+          reason: 'WRONG_PASSWORD',
+          ip: meta.ipAddress,
+          userAgent: meta.userAgent,
+        },
         requestId: meta.requestId,
       });
       throw new UnauthorizedException({
@@ -121,7 +134,7 @@ export class IamService {
     const defaultEstablishmentId =
       establishments.find((e) => e.isDefault)?.id ?? establishmentIds[0] ?? null;
 
-    const { accessToken, refreshToken } = await this.issueTokenPair(
+    const { accessToken, refreshToken, refreshMaxAgeMs } = await this.issueTokenPair(
       {
         id: user.id,
         username: user.username,
@@ -139,13 +152,14 @@ export class IamService {
       entityType: 'user',
       entityId: user.id,
       action: 'LOGIN_SUCCESS',
-      metadata: { ip: meta.ipAddress },
+      metadata: { ip: meta.ipAddress, userAgent: meta.userAgent },
       requestId: meta.requestId,
     });
 
     return {
       accessToken,
       refreshToken,
+      refreshMaxAgeMs,
       user: {
         id: user.id,
         username: user.username,
@@ -196,19 +210,65 @@ export class IamService {
           include: {
             userEstablishments: {
               where: { isActive: true, establishment: { isActive: true } },
-              select: { establishmentId: true },
+              select: { establishmentId: true, isDefault: true },
             },
           },
         },
       },
     });
 
-    if (
-      !stored ||
-      stored.revokedAt !== null ||
-      stored.expiresAt.getTime() <= Date.now() ||
-      !stored.user.isActive
-    ) {
+    if (!stored) {
+      throw new UnauthorizedException({
+        errorCode: 'REFRESH_TOKEN_REVOKED',
+        message: 'La sesión fue revocada o expiró. Inicia sesión nuevamente.',
+      });
+    }
+
+    // Detección de reutilización de Refresh Token (Reuse Detection):
+    // Si un token ya rotado/revocado vuelve a presentarse, revocamos todas las
+    // sesiones activas del usuario y registramos un evento de alerta en audit_logs.
+    if (stored.revokedAt !== null) {
+      const revokedSessions = await this.prisma.refreshToken.updateMany({
+        where: {
+          userId: stored.userId,
+          revokedAt: null,
+        },
+        data: {
+          revokedAt: new Date(),
+          revocationReason: 'TOKEN_REUSE_DETECTED',
+        },
+      });
+
+      const defaultEstId =
+        stored.user.userEstablishments.find((ue) => ue.isDefault)?.establishmentId ??
+        stored.user.userEstablishments[0]?.establishmentId ??
+        null;
+
+      await this.audit.record({
+        establishmentId: defaultEstId,
+        actorUserId: stored.userId,
+        actorRole: stored.user.role,
+        module: 'iam',
+        entityType: 'refresh_token',
+        entityId: stored.id,
+        action: 'REFRESH_TOKEN_REUSE_DETECTED',
+        metadata: {
+          previousRevocationReason: stored.revocationReason,
+          revokedActiveSessionsCount: revokedSessions.count,
+          ip: meta.ipAddress,
+          userAgent: meta.userAgent,
+        },
+        requestId: meta.requestId,
+      });
+
+      throw new UnauthorizedException({
+        errorCode: 'REFRESH_TOKEN_REVOKED',
+        message:
+          'Se detectó reutilización de un token revocado. Todas las sesiones activas fueron cerradas por seguridad.',
+      });
+    }
+
+    if (stored.expiresAt.getTime() <= Date.now() || !stored.user.isActive) {
       throw new UnauthorizedException({
         errorCode: 'REFRESH_TOKEN_REVOKED',
         message: 'La sesión fue revocada o expiró. Inicia sesión nuevamente.',
@@ -224,7 +284,7 @@ export class IamService {
     });
 
     const establishmentIds = stored.user.userEstablishments.map((ue) => ue.establishmentId);
-    const { accessToken, refreshToken } = await this.issueTokenPair(
+    const { accessToken, refreshToken, refreshMaxAgeMs } = await this.issueTokenPair(
       {
         id: stored.user.id,
         username: stored.user.username,
@@ -234,7 +294,7 @@ export class IamService {
       meta,
     );
 
-    return { accessToken, refreshToken };
+    return { accessToken, refreshToken, refreshMaxAgeMs };
   }
 
   async logout(user: AuthenticatedUser, rawRefreshToken: string | undefined, meta: RequestMeta) {
@@ -369,7 +429,7 @@ export class IamService {
       establishmentIds: string[];
     },
     meta: RequestMeta,
-  ): Promise<{ accessToken: string; refreshToken: string }> {
+  ): Promise<{ accessToken: string; refreshToken: string; refreshMaxAgeMs: number }> {
     const accessSecret = this.config.getOrThrow<string>('JWT_ACCESS_SECRET');
     const refreshSecret = this.config.getOrThrow<string>('JWT_REFRESH_SECRET');
     const accessExpires = this.config.get<string>('JWT_ACCESS_EXPIRES_IN') ?? '15m';
@@ -403,7 +463,8 @@ export class IamService {
       }),
     ]);
 
-    const expiresAt = new Date(Date.now() + this.parseDurationMs(refreshExpires));
+    const refreshMaxAgeMs = this.parseDurationMs(refreshExpires);
+    const expiresAt = new Date(Date.now() + refreshMaxAgeMs);
     await this.prisma.refreshToken.create({
       data: {
         userId: subject.id,
@@ -414,7 +475,7 @@ export class IamService {
       },
     });
 
-    return { accessToken, refreshToken };
+    return { accessToken, refreshToken, refreshMaxAgeMs };
   }
 
   private hashToken(token: string): string {
