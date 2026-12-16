@@ -1,5 +1,13 @@
 import { Module } from '@nestjs/common';
+import { CatalogController } from './catalog.controller';
+import { CatalogService } from './catalog.service';
 
-/** Reservado para Ola 1: categorías, marcas con color, tamaños, productos y precios versionados. */
-@Module({})
+/**
+ * Ola 1B.1 — Catálogo maestro por establecimiento (RF-CAT-01..02, DEC-006/007).
+ * Sin borrado físico: toda baja es lógica (`isActive` / `deactivatedAt`).
+ */
+@Module({
+  controllers: [CatalogController],
+  providers: [CatalogService],
+})
 export class CatalogModule {}
