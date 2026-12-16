@@ -10,11 +10,15 @@ export class CanonicalizationError extends Error {
 }
 
 /**
- * Serialización canónica determinista (no usa JSON.stringify sobre objetos arbitrarios):
+ * Serialización canónica determinista y sin ambigüedad de tipos:
+ * - Codificación etiquetada por tipo (`s` string, `n` número, `d` fecha, `m` decimal,
+ *   `i` bigint, objetos `{...}` con claves ordenadas, arrays `[...]` en orden), de modo
+ *   que valores tipados nunca colisionan con objetos planos equivalentes.
  * - Propiedades de objeto ordenadas alfabéticamente y `undefined` omitidas.
  * - `null` se conserva y se distingue de propiedad ausente.
  * - Arrays conservan su orden; elementos `undefined` se rechazan.
  * - Fechas válidas → ISO-8601; Decimal de Prisma → representación decimal normalizada.
+ * - Instancias no planas (DTOs, Map, Set, clases) se rechazan explícitamente.
  * - Valores no serializables, no finitos o cíclicos se rechazan.
  */
 export function canonicalize(value: unknown): string {
@@ -26,18 +30,18 @@ function encode(value: unknown, seen: WeakSet<object>, depth: number): string {
     throw new CanonicalizationError('El valor excede la profundidad máxima de canonización.');
   }
 
-  if (value === null) return 'null';
+  if (value === null) return 'N';
 
   const type = typeof value;
-  if (type === 'boolean') return value ? 'true' : 'false';
-  if (type === 'string') return JSON.stringify(value);
+  if (type === 'boolean') return value ? 'T' : 'F';
+  if (type === 'string') return `s${JSON.stringify(value)}`;
   if (type === 'number') {
     if (!Number.isFinite(value as number)) {
       throw new CanonicalizationError('Los números no finitos no son serializables.');
     }
-    return JSON.stringify(Object.is(value, -0) ? 0 : (value as number));
+    return `n${JSON.stringify(Object.is(value, -0) ? 0 : (value as number))}`;
   }
-  if (type === 'bigint') return `{"$bigint":"${(value as bigint).toString()}"}`;
+  if (type === 'bigint') return `i${JSON.stringify((value as bigint).toString())}`;
   if (type === 'undefined') {
     throw new CanonicalizationError('El valor undefined no es serializable en esta posición.');
   }
@@ -49,7 +53,7 @@ function encode(value: unknown, seen: WeakSet<object>, depth: number): string {
     if (Number.isNaN(value.getTime())) {
       throw new CanonicalizationError('Fecha inválida no serializable.');
     }
-    return `{"$date":${JSON.stringify(value.toISOString())}}`;
+    return `d${JSON.stringify(value.toISOString())}`;
   }
 
   if (Prisma.Decimal.isDecimal(value)) {
@@ -57,8 +61,8 @@ function encode(value: unknown, seen: WeakSet<object>, depth: number): string {
     if (!decimal.isFinite()) {
       throw new CanonicalizationError('Decimal no finito no serializable.');
     }
-    const normalized = decimal.toFixed();
-    return `{"$decimal":${JSON.stringify(normalized)}}`;
+    const normalized = decimal.isZero() ? '0' : decimal.toFixed();
+    return `m${JSON.stringify(normalized)}`;
   }
 
   if (Array.isArray(value)) {

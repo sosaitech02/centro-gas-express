@@ -77,6 +77,8 @@ export class IdempotencyService {
   }
 
   computeRequestHash(parts: {
+    operationKey?: string;
+    httpMethod?: string;
     payload: unknown;
     routeParams?: unknown;
     queryParams?: unknown;
@@ -100,17 +102,26 @@ export class IdempotencyService {
     // Sin clave: la operación sigue siendo transaccional (negocio + auditoría)
     if (key === null) {
       await this.assertActorMembership(options.establishmentId, options.actorUserId);
-      const data = await this.prisma.$transaction(
-        (tx) => options.execute(tx),
-        TX_OPTIONS,
-      );
-      return { data, replayed: false, responseStatus };
+      try {
+        const data = await this.prisma.$transaction(
+          (tx) => options.execute(tx),
+          TX_OPTIONS,
+        );
+        return { data, replayed: false, responseStatus };
+      } catch (error) {
+        if (this.isTransactionConflictError(error)) {
+          throw idempotencyConcurrencyException();
+        }
+        throw error;
+      }
     }
 
     this.validateKey(key);
     await this.assertActorMembership(options.establishmentId, options.actorUserId);
 
     const requestHash = this.computeRequestHash({
+      operationKey: options.operationKey,
+      httpMethod: options.httpMethod,
       payload: options.requestPayload,
       routeParams: options.routeParams,
       queryParams: options.queryParams,
@@ -212,6 +223,11 @@ export class IdempotencyService {
       } catch {
         // La limpieza no debe sustituir la excepción original.
       }
+      // P2034 (conflicto transaccional PostgreSQL) se traduce a un conflicto
+      // idempotente controlado; no se reintenta automáticamente el callback.
+      if (this.isTransactionConflictError(error)) {
+        throw idempotencyConcurrencyException();
+      }
       throw error;
     }
   }
@@ -309,15 +325,16 @@ export class IdempotencyService {
         }
       }
 
-      if (existing.requestHash !== scope.requestHash) {
+      const now = new Date();
+      const isExpired = existing.expiresAt.getTime() <= now.getTime();
+
+      // Dentro del TTL de retención la clave está vinculada a su payload original.
+      // Una vez expirada (retención vencida) se trata como nueva reserva reutilizable.
+      if (!isExpired && existing.requestHash !== scope.requestHash) {
         throw idempotencyPayloadConflictException();
       }
 
-      const now = new Date();
-      if (
-        existing.status === IdempotencyStatus.COMPLETED &&
-        existing.expiresAt.getTime() > now.getTime()
-      ) {
+      if (existing.status === IdempotencyStatus.COMPLETED && !isExpired) {
         return {
           kind: 'replay',
           responseStatus: existing.responseStatus ?? 200,
@@ -328,7 +345,7 @@ export class IdempotencyService {
       const activeLock =
         existing.status === IdempotencyStatus.IN_PROGRESS &&
         existing.lockedUntil.getTime() > now.getTime() &&
-        existing.expiresAt.getTime() > now.getTime();
+        !isExpired;
       if (activeLock) {
         throw new IdempotencyInProgressException();
       }
@@ -370,17 +387,20 @@ export class IdempotencyService {
         const row = rows[0];
         if (!row) return { kind: 'released' } as ReservationOutcome;
 
-        if (row.request_hash !== scope.requestHash) {
-          throw idempotencyPayloadConflictException();
-        }
-
         const now = new Date();
         const lockedUntil = this.asDate(row.locked_until);
         const expiresAt = this.asDate(row.expires_at);
+        const isExpired = expiresAt.getTime() <= now.getTime();
+
+        // Dentro de la retención, la recuperación exige el mismo payload.
+        // Si la retención expiró, la fila puede reutilizarse con un nuevo payload.
+        if (!isExpired && row.request_hash !== scope.requestHash) {
+          throw idempotencyPayloadConflictException();
+        }
 
         if (
           row.status === IdempotencyStatus.COMPLETED &&
-          expiresAt.getTime() > now.getTime()
+          !isExpired
         ) {
           return {
             kind: 'replay',
@@ -392,7 +412,7 @@ export class IdempotencyService {
         if (
           row.status === IdempotencyStatus.IN_PROGRESS &&
           lockedUntil.getTime() > now.getTime() &&
-          expiresAt.getTime() > now.getTime()
+          !isExpired
         ) {
           throw new IdempotencyInProgressException();
         }
@@ -406,6 +426,7 @@ export class IdempotencyService {
           },
           data: {
             status: IdempotencyStatus.IN_PROGRESS,
+            requestHash: scope.requestHash,
             lockToken: newLockToken,
             lockedUntil: new Date(now.getTime() + lockTtlMs),
             expiresAt: new Date(now.getTime() + retentionTtlMs),
@@ -438,8 +459,19 @@ export class IdempotencyService {
     return value instanceof Date ? value : new Date(value);
   }
 
+  private isTransactionConflictError(error: unknown): boolean {
+    return (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === 'P2034'
+    );
+  }
+
   private isRetryableConcurrencyError(error: unknown): boolean {
     if (!(error instanceof Prisma.PrismaClientKnownRequestError)) return false;
-    return error.code === 'P2002' || error.code === 'P2034' || error.code === 'P2028';
+    return (
+      error.code === 'P2002' ||
+      error.code === 'P2034' ||
+      error.code === 'P2028'
+    );
   }
 }

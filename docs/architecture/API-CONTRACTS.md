@@ -20,25 +20,27 @@
 - **Autenticación:** `Authorization: Bearer <accessToken>` + cookie `HttpOnly; Secure; SameSite=Lax` para `refresh_token`.
 - **Bloqueo `must_change_password`:** Si `users.must_change_password === true`, el guard bloquea **todas** las rutas operativas con `HTTP 403` (`errorCode: "PASSWORD_CHANGE_REQUIRED"`), permitiendo únicamente `POST /api/v1/auth/change-password` y `POST /api/v1/auth/logout`.
 - **Contexto de establecimiento (`DEC-006`, `RNF-SEG-02`):** Cabecera `X-Establishment-Id: <uuid>` validada en `EstablishmentContextGuard` contra `user_establishments`. Para `GENERAL_ADMIN`, los endpoints de dashboard consolidado aceptan `scope=consolidated` solo sobre sus sedes autorizadas.
-- **Idempotencia persistente (`CONFIRMED` — `DEC-013`):**
+- **Idempotencia persistente (`DEC-013` — implementación auditada; aprobación formal pendiente):**
   - **Cabecera de entrada:** `Idempotency-Key` (8–128 caracteres, patrón `^[A-Za-z0-9._:-]+$`). No se normaliza silenciosamente; una clave malformada devuelve `400 INVALID_IDEMPOTENCY_KEY`. La obligatoriedad se declara por endpoint; los endpoints IAM (`POST /users`, `POST /users/:id/reset-password`) conservan su comportamiento contractual actual.
   - **Cabecera de salida (replay):** `Idempotency-Replayed: true` (ausente en la primera ejecución).
   - **Cabecera de espera:** `Retry-After: 1` cuando otra ejecución mantiene una reserva activa.
-  - **Ámbito de la clave:** `(establishment_id, actor_user_id, operation_key, idempotency_key)`; combinada con el hash SHA-256 canónico de payload + parámetros de ruta/consulta relevantes.
+  - **Ámbito de la clave:** `(establishment_id, actor_user_id, operation_key, idempotency_key)`; combinada con el hash SHA-256 de un sobre canónico versionado (`IDEMPOTENCY_HASH_VERSION = 1`) que incluye `operationKey`, método HTTP, payload canónico (codificación etiquetada por tipo, sin colisiones entre `Date`/`Decimal`/`bigint` y objetos planos), parámetros de ruta y parámetros de consulta relevantes. El ámbito sede/actor vive además en el índice único de PostgreSQL.
   - **Comportamientos:**
 
 | Situación | Respuesta |
 | :--- | :--- |
 | Primera ejecución exitosa | Respuesta original (201/200 según endpoint) |
 | Misma clave y mismo payload, operación `COMPLETED` vigente | Replay: código persistido/contractual + `Idempotency-Replayed: true` + cuerpo sanitizado |
-| Misma clave y payload diferente | `409 IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_PAYLOAD` |
+| Misma clave y payload diferente dentro de la retención vigente | `409 IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_PAYLOAD` |
 | Misma clave y operación todavía `IN_PROGRESS` con bloqueo vigente | `409 IDEMPOTENCY_IN_PROGRESS` + `Retry-After: 1` |
 | Clave malformada | `400 INVALID_IDEMPOTENCY_KEY` |
 | Clave obligatoria ausente (endpoint con `@RequireIdempotencyKey()`) | `400 IDEMPOTENCY_KEY_REQUIRED` |
-| Recuperación de reserva expirada / bloqueo huérfano | Reintento controlado con nuevo `lock_token`; propietario anterior rechazado (`409 IDEMPOTENCY_LOCK_LOST`) |
+| Recuperación de reserva con bloqueo vencido / huérfano | Reintento controlado con nuevo `lock_token`; propietario anterior rechazado (`409 IDEMPOTENCY_LOCK_LOST`) |
+| Clave expirada (`expires_at <= now`, retención vencida) | Se trata como nueva reserva: reutilización atómica con nuevo `lock_token`, nuevo `request_hash` y nuevo TTL (permitido aunque el payload difiera) |
+| Conflicto transaccional PostgreSQL (`P2034`) | `409 IDEMPOTENCY_CONCURRENCY_CONFLICT`; rollback completo, reserva propia liberada condicionalmente y sin reintento automático del callback |
 | Error de negocio | Se propaga el error contractual y se libera condicionalmente la reserva propia; negocio y auditoría se revierten |
 
-  - **Secretos:** `response_body` se sanitiza por lista blanca antes de persistir. En IAM `temporaryPassword` se persiste y reproduce como `null`; nunca se almacenan contraseñas, hashes, JWT ni tokens. Los `errorCode` de IAM existentes se preservan.
+  - **Secretos:** `response_body` se sanitiza por lista blanca antes de persistir. En IAM `temporaryPassword` se persiste y reproduce como `null`; nunca se almacenan contraseñas, hashes, JWT ni tokens. La contraseña temporal explícita opcional no se incluye en el `request_hash` para no persistir material derivado de contraseñas. Los `errorCode` de IAM existentes se preservan.
   - **Alcance previsto:** operaciones críticas futuras (`POST /orders`, `POST /deliveries/:id/transition`, `POST /payments`, `POST /cash/sessions/:id/close`, `POST /commissions/settlements/:id/settle`, `POST /purchases/:id/confirm`) usarán la misma infraestructura `IdempotencyModule`.
 
 ### 1.3. Envoltorios estándar de respuesta, paginación y errores (`PROPOSED`)

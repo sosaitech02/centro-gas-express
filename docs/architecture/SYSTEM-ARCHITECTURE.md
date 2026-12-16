@@ -1,10 +1,10 @@
 # CGE — Arquitectura del Sistema (System Architecture)
 
 - **Estado del documento:** `APROBADO (Línea base GATE-03)`
-- **Versión:** `1.0.0`
-- **Última actualización:** `2026-12-15`
+- **Versión:** `1.1.0`
+- **Última actualización:** `2026-12-16`
 - **Ubicación:** `docs/architecture/SYSTEM-ARCHITECTURE.md`
-- **Línea base normativa:** `docs/` `v0.4.0` (`GATE-01`, `GATE-02` y `GATE-03` `APPROVED`; `PROP-001`, `PROP-002`, `PROP-003`, `PROP-OQ-004`, `PROP-OQ-006` y `DEC-012` aprobadas).
+- **Línea base normativa:** `docs/` `v0.5.0` (`GATE-01`, `GATE-02` y `GATE-03` `APPROVED`; `PROP-001`, `PROP-002`, `PROP-003`, `PROP-OQ-004`, `PROP-OQ-006` y `DEC-012` aprobadas; `DEC-013` implementada con aprobación formal pendiente).
 
 ---
 
@@ -110,10 +110,12 @@ Para garantizar consistencia física y financiera ante peticiones concurrentes o
 - **Unicidad de sesión de caja abierta:** Un índice único parcial en PostgreSQL (`UNIQUE (establishment_id, cash_register_id) WHERE status = 'OPEN'`) impide abrir dos sesiones simultáneas o ejecutar doble cierre de la misma sesión (controlado además con `SELECT ... FOR UPDATE` sobre `cash_sessions`).
 - **Idempotencia persistente `DEC-013` (`IdempotencyModule` + `IdempotencyService`):**
   - **PostgreSQL como única fuente de verdad:** sin Redis, sin `Map` ni estado en memoria; las claves sobreviven reinicios de la API.
-  - **Separación reserva/ejecución:** la reserva atómica persiste una fila `IN_PROGRESS` con `lock_token` UUID nuevo, `locked_until = now + IDEMPOTENCY_LOCK_TTL_MS` y `expires_at = now + IDEMPOTENCY_TTL_HOURS`. La recuperación de una reserva vencida o huérfana bloquea la fila (`SELECT … FOR UPDATE`), reevalúa estado y genera un `lock_token` nuevo.
+  - **Separación reserva/ejecución:** la reserva atómica persiste una fila `IN_PROGRESS` con `lock_token` UUID nuevo, `locked_until = now + IDEMPOTENCY_LOCK_TTL_MS` y `expires_at = now + IDEMPOTENCY_TTL_HOURS`. La recuperación de una reserva vencida o huérfana bloquea la fila (`SELECT … FOR UPDATE`), reevalúa estado y genera un `lock_token` nuevo. Si `expires_at <= now` (retención vencida), la fila puede reutilizarse como nueva reserva actualizando `request_hash`, `lock_token` y TTL; dentro de la retención el payload debe coincidir.
   - **Protección de propiedad:** la ejecución del negocio abre una transacción Prisma, bloquea la fila de idempotencia con `FOR UPDATE`, valida `status = IN_PROGRESS` y la coincidencia exacta de `lock_token`, y recién entonces ejecuta el callback con el cliente transaccional `tx`. Un propietario antiguo no puede ejecutar ni confirmar tras perder la reserva.
   - **Atomicidad:** negocio + auditoría (`AuditService.record(input, tx)`) + sanitización + actualización a `COMPLETED` (respuesta y `resource_type`/`resource_id`) se confirman en la misma transacción. Si falla auditoría o la actualización a `COMPLETED`, todo se revierte y la reserva propia se libera condicionalmente.
-  - **Sanitización obligatoria por operación:** listas blancas explícitas antes de persistir `response_body`; jamás se almacenan contraseñas temporales, hashes, JWT, cookies ni secretos.
+  - **Hash canónico versionado:** `IdempotencyService` calcula SHA-256 sobre un sobre con `IDEMPOTENCY_HASH_VERSION`, `operationKey`, método HTTP, payload canónico con codificación etiquetada por tipo (sin colisiones `Date`/`Decimal`/`bigint` frente a objetos planos), parámetros de ruta y consulta. El ámbito sede/actor/operación/clave se refuerza con el índice único.
+  - **Conflictos y resultado incierto:** `P2034` se traduce a `409 IDEMPOTENCY_CONCURRENCY_CONFLICT` sin reintentar automáticamente el callback; la limpieza de la reserva propia es condicional (`id`, `lock_token`, `status = IN_PROGRESS`), por lo que si el COMMIT ya se confirmó la fila permanece `COMPLETED` y el siguiente intento recibe replay.
+  - **Sanitización obligatoria por operación:** listas blancas explícitas antes de persistir `response_body`; jamás se almacenan contraseñas temporales, hashes, JWT, cookies ni secretos. El `request_hash` tampoco incluye la contraseña temporal explícita opcional.
   - **Purga:** `purgeExpired(batchLimit)` por lotes con `FOR UPDATE SKIP LOCKED`; ejecución automática de mantenimiento diferida a una fase posterior.
 
 ### 4.4. Estrategia de exportación CSV y PDF (`CONFIRMED` — `PROP-002`, `DEC-011`)

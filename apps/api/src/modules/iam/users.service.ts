@@ -288,6 +288,9 @@ export class UsersService {
     );
 
     const idempotencyKey = this.idempotency.normalizeKey(rawIdempotencyKey);
+    // `temporaryPassword` se excluye deliberadamente del payload canónico/hash para
+    // no persistir material derivado de contraseñas (DEC-013 §5.8). Un reintento con
+    // la misma clave jamás reejecuta el alta ni reexpone el secreto.
     const requestPayload = {
       username: dto.username,
       email: dto.email ?? null,
@@ -303,7 +306,10 @@ export class UsersService {
       establishmentIds: targetEstablishmentIds,
     };
     const payloadHash = idempotencyKey
-      ? this.idempotency.computeRequestHash({ payload: requestPayload })
+      ? this.idempotency.computeRequestHash({
+          operationKey: 'POST:/users',
+          payload: requestPayload,
+        })
       : null;
 
     const execution = await this.idempotency.execute<CreateUserResult>({
@@ -760,7 +766,11 @@ export class UsersService {
     const requestPayload = { targetUserId };
     const routeParams = { id: targetUserId };
     const payloadHash = idempotencyKey
-      ? this.idempotency.computeRequestHash({ payload: requestPayload, routeParams })
+      ? this.idempotency.computeRequestHash({
+          operationKey: 'POST:/users/reset-password',
+          payload: requestPayload,
+          routeParams,
+        })
       : null;
 
     return this.idempotency.execute<ResetPasswordResult>({

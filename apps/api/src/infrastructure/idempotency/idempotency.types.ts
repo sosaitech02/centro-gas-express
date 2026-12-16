@@ -9,6 +9,8 @@ export interface IdempotencyExecutionOptions<T> {
   requestPayload: unknown;
   routeParams?: unknown;
   queryParams?: unknown;
+  /** Método HTTP semántico; si se omite se deriva del prefijo de operationKey. */
+  httpMethod?: string;
   responseStatus?: number;
   resourceType?: string;
   resourceId?: string;

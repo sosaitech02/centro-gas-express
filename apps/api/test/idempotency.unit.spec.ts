@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import {
   DEFAULT_IDEMPOTENCY_LOCK_TTL_MS,
   DEFAULT_IDEMPOTENCY_TTL_HOURS,
+  IDEMPOTENCY_HASH_VERSION,
   parseIdempotencyLockTtlMs,
   parseIdempotencyTtlHours,
   parsePurgeBatchLimit,
@@ -10,6 +11,7 @@ import {
 import {
   IdempotencyInProgressException,
   IdempotencyLockLostException,
+  idempotencyConcurrencyException,
   idempotencyPayloadConflictException,
   invalidIdempotencyKeyException,
 } from '../src/infrastructure/idempotency/idempotency.errors';
@@ -46,9 +48,9 @@ describe('DEC-013 — Canonización, hash, claves, TTL, sanitización y errores'
     });
 
     it('distingue null de propiedad ausente y omite undefined', () => {
-      expect(canonicalize({ a: null })).toBe('{"a":null}');
+      expect(canonicalize({ a: null })).toBe('{"a":N}');
       expect(canonicalize({})).toBe('{}');
-      expect(canonicalize({ a: undefined, b: 1 })).toBe('{"b":1}');
+      expect(canonicalize({ a: undefined, b: 1 })).toBe('{"b":n1}');
       expect(hashRequestPayload({ payload: { a: null } })).not.toBe(
         hashRequestPayload({ payload: {} }),
       );
@@ -65,7 +67,66 @@ describe('DEC-013 — Canonización, hash, claves, TTL, sanitización y errores'
       const h1 = hashRequestPayload({ payload: { amount: new Prisma.Decimal('0.5000') } });
       const h2 = hashRequestPayload({ payload: { amount: new Prisma.Decimal('0.5') } });
       expect(h1).toBe(h2);
-      expect(canonicalize(new Prisma.Decimal('0.5000'))).toBe('{"$decimal":"0.5"}');
+      expect(canonicalize(new Prisma.Decimal('0.5000'))).toBe('m"0.5"');
+      expect(canonicalize(new Prisma.Decimal('-0.000'))).toBe('m"0"');
+    });
+
+    it('la codificación etiquetada evita colisiones entre valores tipados y objetos planos', () => {
+      const iso = '2026-12-16T10:00:00.000Z';
+      expect(canonicalize(new Date(iso))).not.toBe(canonicalize({ $date: iso }));
+      expect(
+        hashRequestPayload({ payload: { at: new Date(iso) } }),
+      ).not.toBe(hashRequestPayload({ payload: { at: { $date: iso } } }));
+
+      expect(canonicalize(new Prisma.Decimal('0.5'))).not.toBe(
+        canonicalize({ $decimal: '0.5' }),
+      );
+      expect(
+        hashRequestPayload({ payload: { amount: new Prisma.Decimal('0.5') } }),
+      ).not.toBe(
+        hashRequestPayload({ payload: { amount: { $decimal: '0.5' } } }),
+      );
+
+      const big = BigInt('9007199254740993');
+      expect(canonicalize(big)).not.toBe(
+        canonicalize({ $bigint: big.toString() }),
+      );
+    });
+
+    it('incluye operationKey, método HTTP y versión del contrato de hash', () => {
+      expect(IDEMPOTENCY_HASH_VERSION).toBe(1);
+      const base = hashRequestPayload({
+        operationKey: 'POST:/orders',
+        payload: { a: 1 },
+      });
+      const otherOperation = hashRequestPayload({
+        operationKey: 'POST:/orders/:id/confirm',
+        payload: { a: 1 },
+      });
+      const otherMethod = hashRequestPayload({
+        operationKey: 'POST:/orders',
+        httpMethod: 'PUT',
+        payload: { a: 1 },
+      });
+      const explicitPost = hashRequestPayload({
+        operationKey: 'POST:/orders',
+        httpMethod: 'POST',
+        payload: { a: 1 },
+      });
+      expect(explicitPost).toBe(base);
+      expect(
+        new Set([base, otherOperation, otherMethod]).size,
+      ).toBe(3);
+    });
+
+    it('rechaza instancias no planas (DTOs/clases) en la canonización', () => {
+      class SampleDto {
+        constructor(readonly id = '1') {}
+      }
+      expect(() => canonicalize(new SampleDto())).toThrow(CanonicalizationError);
+      expect(() =>
+        hashRequestPayload({ payload: { dto: new SampleDto() } }),
+      ).toThrow(BadRequestException);
     });
 
     it('parámetros de ruta y consulta relevantes cambian el hash', () => {
@@ -214,6 +275,12 @@ describe('DEC-013 — Canonización, hash, claves, TTL, sanitización y errores'
       expect(lost.getStatus()).toBe(409);
       expect(lost.getResponse()).toEqual(
         expect.objectContaining({ errorCode: 'IDEMPOTENCY_LOCK_LOST' }),
+      );
+
+      const concurrency = idempotencyConcurrencyException();
+      expect(concurrency.getStatus()).toBe(409);
+      expect(concurrency.getResponse()).toEqual(
+        expect.objectContaining({ errorCode: 'IDEMPOTENCY_CONCURRENCY_CONFLICT' }),
       );
     });
   });

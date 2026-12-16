@@ -85,13 +85,58 @@ async function main() {
     detail: `Presentes ${specialIndexes.length}/6: ${specialIndexes.map((i) => i.indexname).join(', ')}`,
   });
 
-  // Verify DEC-013 idempotency_keys enum, indexes, FKs and CHECK constraints
-  const idempotencyEnum = await prisma.$queryRaw<Array<{ typname: string }>>`
-    SELECT t.typname
+  // Verify DEC-013 idempotency_keys enum, columns, indexes, FKs and CHECK constraints
+  const idempotencyEnum = await prisma.$queryRaw<
+    Array<{ typname: string; labels: string[] }>
+  >`
+    SELECT t.typname, array_agg(e.enumlabel ORDER BY e.enumsortorder) AS labels
     FROM pg_type t
+    JOIN pg_enum e ON e.enumtypid = t.oid
     JOIN pg_namespace n ON n.oid = t.typnamespace
-    WHERE n.nspname = 'public' AND t.typname = 'idempotency_status' AND t.typtype = 'e';
+    WHERE n.nspname = 'public' AND t.typname = 'idempotency_status' AND t.typtype = 'e'
+    GROUP BY t.typname;
   `;
+  const idempotencyColumns = await prisma.$queryRaw<
+    Array<{
+      column_name: string;
+      type_name: string;
+      max_len: string;
+      is_nullable: string;
+    }>
+  >`
+    SELECT column_name,
+           CASE WHEN data_type = 'USER-DEFINED' THEN udt_name ELSE data_type END AS type_name,
+           COALESCE(character_maximum_length::text, '-') AS max_len,
+           is_nullable
+    FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'idempotency_keys'
+    ORDER BY ordinal_position;
+  `;
+  const expectedColumns = [
+    'id:uuid:-:NO',
+    'establishment_id:uuid:-:NO',
+    'actor_user_id:uuid:-:NO',
+    'operation_key:character varying:120:NO',
+    'idempotency_key:character varying:128:NO',
+    'request_hash:character:64:NO',
+    'status:idempotency_status:-:NO',
+    'response_status:integer:-:YES',
+    'response_body:jsonb:-:YES',
+    'resource_type:character varying:64:YES',
+    'resource_id:character varying:64:YES',
+    'lock_token:uuid:-:NO',
+    'locked_until:timestamp with time zone:-:NO',
+    'completed_at:timestamp with time zone:-:YES',
+    'expires_at:timestamp with time zone:-:NO',
+    'created_at:timestamp with time zone:-:NO',
+    'updated_at:timestamp with time zone:-:NO',
+  ];
+  const columnSignatures = idempotencyColumns.map(
+    (c) => `${c.column_name}:${c.type_name}:${c.max_len}:${c.is_nullable}`,
+  );
+  const columnsOk =
+    columnSignatures.length === expectedColumns.length &&
+    expectedColumns.every((c) => columnSignatures.includes(c));
   const idempotencyIndexes = await prisma.$queryRaw<Array<{ indexname: string }>>`
     SELECT indexname FROM pg_indexes
     WHERE schemaname = 'public'
@@ -120,6 +165,7 @@ async function main() {
   const expectedFks = [
     'idempotency_keys_establishment_id_fkey',
     'idempotency_keys_actor_user_id_fkey',
+    'idempotency_keys_actor_user_id_establishment_id_fkey',
   ];
   const expectedChecks = [
     'chk_idempotency_keys_request_hash',
@@ -130,15 +176,25 @@ async function main() {
   ];
   const fkNames = idempotencyFks.map((f) => f.conname);
   const checkNames = idempotencyChecks.map((c) => c.conname);
-  const idempotencyOk =
+  const enumOk =
     idempotencyEnum.length === 1 &&
-    idempotencyIndexes.length === 3 &&
-    expectedFks.every((f) => fkNames.includes(f)) &&
+    idempotencyEnum[0].labels.join(',') === 'IN_PROGRESS,COMPLETED';
+  const fksOk =
+    fkNames.length === expectedFks.length &&
+    expectedFks.every((f) => fkNames.includes(f));
+  const checksOk =
+    checkNames.length === expectedChecks.length &&
     expectedChecks.every((c) => checkNames.includes(c));
+  const idempotencyOk =
+    enumOk &&
+    columnsOk &&
+    idempotencyIndexes.length === 3 &&
+    fksOk &&
+    checksOk;
   results.push({
-    name: 'Estructura idempotency_keys (DEC-013): enum, índices, FK y CHECK',
+    name: 'Estructura idempotency_keys (DEC-013): enum, columnas, índices, FK y CHECK',
     status: idempotencyOk ? 'PASS' : 'FAIL',
-    detail: `enum=${idempotencyEnum.length === 1 ? 'idempotency_status' : 'FALTA'}, índices=${idempotencyIndexes.length}/3, FK=${fkNames.length} [${fkNames.join(', ')}], CHECK=${checkNames.length} [${checkNames.join(', ')}]`,
+    detail: `enum=${enumOk ? 'idempotency_status(IN_PROGRESS,COMPLETED)' : 'INVÁLIDO'}, columnas=${columnSignatures.length}/${expectedColumns.length} (${columnsOk ? 'OK' : 'DIFERENCIA'}), índices=${idempotencyIndexes.length}/3, FK=${fkNames.length}/${expectedFks.length} [${fkNames.join(', ')}], CHECK=${checkNames.length}/${expectedChecks.length} [${checkNames.join(', ')}]`,
   });
 
   // 3. Negative Test: Cross-establishment isolation via composite FK (DEC-006)

@@ -3,6 +3,7 @@ import { BadRequestException, ConflictException, INestApplication } from '@nestj
 import { Test } from '@nestjs/testing';
 import { IdempotencyStatus, Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
+import type { NextFunction, Request, Response } from 'express';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/bootstrap';
@@ -410,7 +411,7 @@ describe('DEC-013 — Idempotencia persistente y transaccional en PostgreSQL', (
     const key = uniqueKey();
     const operationKey = 'TEST:STALE';
     const payload = { stale: true };
-    const requestHash = idempotency.computeRequestHash({ payload });
+    const requestHash = idempotency.computeRequestHash({ operationKey, payload });
     const code = uniqueCode();
 
     const inserted = await prisma.idempotencyKey.create({
@@ -618,7 +619,7 @@ describe('DEC-013 — Idempotencia persistente y transaccional en PostgreSQL', (
     const operationKey = 'TEST:CRASH';
     const payload = { crash: true };
     const code = uniqueCode();
-    const requestHash = idempotency.computeRequestHash({ payload });
+    const requestHash = idempotency.computeRequestHash({ operationKey, payload });
     const deadToken = randomUUID();
 
     await prisma.idempotencyKey.create({
@@ -787,7 +788,7 @@ describe('DEC-013 — Idempotencia persistente y transaccional en PostgreSQL', (
     expect(await prisma.productCategory.count({ where: { code } })).toBe(1);
   });
 
-  it('10. Aislamiento por operación, establecimiento y actor; usuario sin membresía rechazado', async () => {
+  it('10. Aislamiento por operación, establecimiento y actor; membresía y FK compuesta física', async () => {
     const key = uniqueKey();
     const code1 = uniqueCode();
     const code2 = uniqueCode();
@@ -862,6 +863,30 @@ describe('DEC-013 — Idempotencia persistente y transaccional en PostgreSQL', (
         response: expect.objectContaining({ errorCode: 'ESTABLISHMENT_ACCESS_DENIED' }),
       });
       expect(unauthorized.getCallbackCount()).toBe(0);
+
+      // La FK compuesta física (actor_user_id, establishment_id) → user_establishments
+      // impide persistir una clave de un actor que no pertenece a la sede indicada.
+      const fkKey = uniqueKey('idem-fk');
+      await expect(
+        prisma.idempotencyKey.create({
+          data: {
+            establishmentId: foreignEst.id,
+            actorUserId: adminId,
+            operationKey: 'TEST:ISO-FK',
+            idempotencyKey: fkKey,
+            requestHash: 'b'.repeat(64),
+            status: IdempotencyStatus.IN_PROGRESS,
+            lockToken: randomUUID(),
+            lockedUntil: new Date(Date.now() + 60_000),
+            expiresAt: new Date(Date.now() + 3_600_000),
+          },
+        }),
+      ).rejects.toMatchObject({ code: 'P2003' });
+      expect(
+        await prisma.idempotencyKey.count({
+          where: { establishmentId: foreignEst.id, idempotencyKey: fkKey },
+        }),
+      ).toBe(0);
     } finally {
       await prisma.idempotencyKey.deleteMany({ where: { establishmentId: foreignEst.id } });
       await prisma.establishment.deleteMany({ where: { id: foreignEst.id } });
@@ -1176,6 +1201,7 @@ describe('DEC-013 — Idempotencia persistente y transaccional en PostgreSQL', (
     const username = `idem.progress.${RUN.toLowerCase()}.${randomUUID().slice(0, 6)}`;
     const payload = { username, fullName: 'Usuario En Progreso', role: 'DRIVER' };
     const requestHash = idempotency.computeRequestHash({
+      operationKey: 'POST:/users',
       payload: {
         username,
         email: null,
@@ -1215,6 +1241,271 @@ describe('DEC-013 — Idempotencia persistente y transaccional en PostgreSQL', (
         where: { actorUserId: adminId, operationKey: 'POST:/users', idempotencyKey: key },
       });
     }
+  });
+
+  it('18. Concurrencia con claves distintas: ambas solicitudes se ejecutan sin interferencia', async () => {
+    const key1 = uniqueKey('idem-distinct-1');
+    const key2 = uniqueKey('idem-distinct-2');
+    const username1 = `idem.dist1.${RUN.toLowerCase()}.${randomUUID().slice(0, 6)}`;
+    const username2 = `idem.dist2.${RUN.toLowerCase()}.${randomUUID().slice(0, 6)}`;
+    const payload1 = { username: username1, fullName: 'Usuario Distinto 1', role: 'ACCOUNTING' };
+    const payload2 = { username: username2, fullName: 'Usuario Distinto 2', role: 'ACCOUNTING' };
+
+    const [r1, r2] = await Promise.all([
+      request(app.getHttpServer())
+        .post('/api/v1/users')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Idempotency-Key', key1)
+        .send(payload1),
+      request(app.getHttpServer())
+        .post('/api/v1/users')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Idempotency-Key', key2)
+        .send(payload2),
+    ]);
+
+    expect([r1.status, r2.status]).toEqual([201, 201]);
+    const id1 = r1.body.data.user.id as string;
+    const id2 = r2.body.data.user.id as string;
+    expect(id1).not.toBe(id2);
+    createdUserIds.push(id1, id2);
+    expect(typeof r1.body.data.temporaryPassword).toBe('string');
+    expect(typeof r2.body.data.temporaryPassword).toBe('string');
+    expect(r1.headers['idempotency-replayed']).toBeUndefined();
+    expect(r2.headers['idempotency-replayed']).toBeUndefined();
+    expect(await prisma.user.count({ where: { id: { in: [id1, id2] } } })).toBe(2);
+    expect(
+      await prisma.auditLog.count({
+        where: { action: 'USER_CREATED', entityId: { in: [id1, id2] } },
+      }),
+    ).toBe(2);
+    expect(
+      await prisma.idempotencyKey.count({
+        where: {
+          operationKey: 'POST:/users',
+          idempotencyKey: { in: [key1, key2] },
+          status: IdempotencyStatus.COMPLETED,
+        },
+      }),
+    ).toBe(2);
+  });
+
+  it('19. COMMIT completado con respuesta HTTP perdida: el reintento recupera replay sin duplicar', async () => {
+    const key = uniqueKey('idem-lost-response');
+    const username = `idem.lost.${RUN.toLowerCase()}.${randomUUID().slice(0, 6)}`;
+    const payload = { username, fullName: 'Usuario Respuesta Perdida', role: 'DRIVER' };
+
+    const moduleRefLost = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    const appLost = moduleRefLost.createNestApplication();
+    configureApp(appLost);
+    appLost.use((req: Request, res: Response, next: NextFunction) => {
+      if (
+        req.method === 'POST' &&
+        (req.path === '/api/v1/users' || req.originalUrl === '/api/v1/users') &&
+        req.headers['idempotency-key'] === key
+      ) {
+        res.json = (() => {
+          // El handler ya confirmó negocio+auditoría+COMPLETED; se pierde la respuesta.
+          req.socket.destroy();
+          return res;
+        }) as Response['json'];
+      }
+      next();
+    });
+    await appLost.init();
+
+    try {
+      await expect(
+        request(appLost.getHttpServer())
+          .post('/api/v1/users')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .set('Idempotency-Key', key)
+          .send(payload),
+      ).rejects.toThrow();
+
+      const lostUser = await prisma.user.findUnique({
+        where: { username },
+        select: { id: true },
+      });
+      expect(lostUser).not.toBeNull();
+      const lostUserId = lostUser!.id;
+      createdUserIds.push(lostUserId);
+
+      const row = await prisma.idempotencyKey.findUniqueOrThrow({
+        where: {
+          establishmentId_actorUserId_operationKey_idempotencyKey: {
+            establishmentId: sutiabaId,
+            actorUserId: adminId,
+            operationKey: 'POST:/users',
+            idempotencyKey: key,
+          },
+        },
+      });
+      expect(row.status).toBe(IdempotencyStatus.COMPLETED);
+      expect(row.resourceType).toBe('user');
+      expect(row.responseStatus).toBe(201);
+      expect((row.responseBody as { temporaryPassword?: unknown }).temporaryPassword).toBeNull();
+
+      const retry = await request(app.getHttpServer())
+        .post('/api/v1/users')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Idempotency-Key', key)
+        .send(payload)
+        .expect(200);
+      expect(retry.headers['idempotency-replayed']).toBe('true');
+      expect(retry.body.data.user.id).toBe(lostUserId);
+      expect(retry.body.data.replayed).toBe(true);
+      expect(retry.body.data.temporaryPassword).toBeNull();
+      expect(await prisma.user.count({ where: { username } })).toBe(1);
+      expect(
+        await prisma.auditLog.count({
+          where: { action: 'USER_CREATED', entityId: lostUserId },
+        }),
+      ).toBe(1);
+    } finally {
+      await appLost.close();
+    }
+  });
+
+  it('20. Expiración y reutilización: clave vencida se reutiliza; dentro de retención payload distinto sigue en 409', async () => {
+    const key = uniqueKey('idem-expired');
+    const operationKey = 'TEST:EXPIRED';
+    const oldPayload = { version: 'old' };
+    const newPayload = { version: 'new' };
+    const oldHash = idempotency.computeRequestHash({ operationKey, payload: oldPayload });
+    const newHash = idempotency.computeRequestHash({ operationKey, payload: newPayload });
+    const oldToken = randomUUID();
+    const now = Date.now();
+    const code = uniqueCode();
+
+    const inserted = await prisma.idempotencyKey.create({
+      data: {
+        establishmentId: sutiabaId,
+        actorUserId: adminId,
+        operationKey,
+        idempotencyKey: key,
+        requestHash: oldHash,
+        status: IdempotencyStatus.COMPLETED,
+        responseStatus: 200,
+        responseBody: { categoryId: 'old', code: 'OLD' },
+        lockToken: oldToken,
+        lockedUntil: new Date(now - 120_000),
+        completedAt: new Date(now - 120_000),
+        expiresAt: new Date(now - 60_000),
+      },
+    });
+
+    const reuse = baseExecuteParams({
+      operationKey,
+      idempotencyKey: key,
+      requestPayload: newPayload,
+      code,
+    });
+    const result = await reuse.execute;
+    expect(result.replayed).toBe(false);
+    expect(result.data.code).toBe(code);
+
+    const row = await prisma.idempotencyKey.findUniqueOrThrow({ where: { id: inserted.id } });
+    expect(row.status).toBe(IdempotencyStatus.COMPLETED);
+    expect(row.requestHash).toBe(newHash);
+    expect(row.requestHash).not.toBe(oldHash);
+    expect(row.lockToken).not.toBe(oldToken);
+    expect(row.responseStatus).toBe(201);
+    expect((row.responseBody as { code?: string }).code).toBe(code);
+    expect(row.expiresAt.getTime()).toBeGreaterThan(Date.now());
+
+    // Bloqueo vencido pero retención vigente: la clave sigue ligada al payload original.
+    const key2 = uniqueKey('idem-not-expired');
+    const operationKey2 = 'TEST:NOT-EXPIRED';
+    const oldHash2 = idempotency.computeRequestHash({
+      operationKey: operationKey2,
+      payload: oldPayload,
+    });
+    await prisma.idempotencyKey.create({
+      data: {
+        establishmentId: sutiabaId,
+        actorUserId: adminId,
+        operationKey: operationKey2,
+        idempotencyKey: key2,
+        requestHash: oldHash2,
+        status: IdempotencyStatus.IN_PROGRESS,
+        lockToken: randomUUID(),
+        lockedUntil: new Date(Date.now() - 60_000),
+        expiresAt: new Date(Date.now() + 3_600_000),
+      },
+    });
+    const conflict = baseExecuteParams({
+      operationKey: operationKey2,
+      idempotencyKey: key2,
+      requestPayload: newPayload,
+      code: uniqueCode(),
+    });
+    await expect(conflict.execute).rejects.toMatchObject({
+      status: 409,
+      response: expect.objectContaining({
+        errorCode: 'IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_PAYLOAD',
+      }),
+    });
+    expect(conflict.getCallbackCount()).toBe(0);
+  });
+
+  it('21. Conflicto transaccional P2034: respuesta controlada 409, rollback y reserva liberada para reintento', async () => {
+    const key = uniqueKey('idem-p2034');
+    const operationKey = 'TEST:SERIALIZATION';
+    const payload = { serialization: true };
+    const code = uniqueCode();
+    const triggerName = `trg_idem_serial_${RUN.toLowerCase()}`;
+    const fnName = `fn_idem_serial_${RUN.toLowerCase()}`;
+
+    await prisma.$executeRawUnsafe(`
+      CREATE OR REPLACE FUNCTION ${fnName}() RETURNS trigger AS $$
+      BEGIN
+        IF NEW.code = '${code}' THEN
+          RAISE EXCEPTION 'simulated serialization failure' USING ERRCODE = '40001';
+        END IF;
+        RETURN NEW;
+      END;
+      $$ LANGUAGE plpgsql;
+    `);
+    await prisma.$executeRawUnsafe(`
+      CREATE TRIGGER ${triggerName} BEFORE INSERT ON product_categories
+      FOR EACH ROW EXECUTE FUNCTION ${fnName}();
+    `);
+
+    try {
+      const attempt = baseExecuteParams({
+        operationKey,
+        idempotencyKey: key,
+        requestPayload: payload,
+        code,
+      });
+      await expect(attempt.execute).rejects.toMatchObject({
+        status: 409,
+        response: expect.objectContaining({
+          errorCode: 'IDEMPOTENCY_CONCURRENCY_CONFLICT',
+        }),
+      });
+      expect(attempt.getCallbackCount()).toBe(1);
+      expect(await prisma.productCategory.count({ where: { code } })).toBe(0);
+      expect(
+        await prisma.idempotencyKey.count({
+          where: { actorUserId: adminId, operationKey, idempotencyKey: key },
+        }),
+      ).toBe(0);
+    } finally {
+      await prisma.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${triggerName} ON product_categories;`);
+      await prisma.$executeRawUnsafe(`DROP FUNCTION IF EXISTS ${fnName}();`);
+    }
+
+    const retry = baseExecuteParams({
+      operationKey,
+      idempotencyKey: key,
+      requestPayload: payload,
+      code,
+    });
+    const ok = await retry.execute;
+    expect(ok.replayed).toBe(false);
+    expect(await prisma.productCategory.count({ where: { code } })).toBe(1);
   });
 
   it('17. La base de prueba sigue siendo aislada (guard _test|_e2e)', () => {

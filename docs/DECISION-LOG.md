@@ -145,10 +145,13 @@ Registrar de forma cronológica y auditable las decisiones de alcance y reglas d
   3. **Segregación en liquidación de comisiones:** `Contabilidad` puede **preparar y consultar** pre-liquidaciones (`status = DRAFT`, permiso `commissions.prepare_settlement`), pero **únicamente `Administrador General` aprueba y ejecuta la liquidación definitiva e inmutable (`commissions.settle`)** y las notas de ajuste auditadas (`commissions.adjust`).
 - **Referencias:** [`docs/security/RBAC-MATRIX.md`](./security/RBAC-MATRIX.md) (§3 y §4), [`docs/architecture/API-CONTRACTS.md`](./architecture/API-CONTRACTS.md), [`docs/architecture/DATABASE-DESIGN.md`](./architecture/DATABASE-DESIGN.md).
 
-### DEC-013 — Idempotencia persistente y transaccional en PostgreSQL
-- **Fecha:** `2026-12-16`
-- **Estado:** `CONFIRMED`
-- **Aprobador:** Responsable del proyecto (autorización de ejecución DEC-013 V2).
+> **Nota de gobernanza (2026-12-16):** `DEC-013` está implementada y auditada técnicamente, pero su aprobación formal permanece pendiente de autorización expresa del Responsable tras `CHECKPOINT A`. Hasta entonces no debe tratarse como `CONFIRMED`.
+
+### DEC-013 - Idempotencia persistente y transaccional en PostgreSQL
+- **Fecha de referencia:** `2026-12-16`
+- **Fecha de aprobación:** `PENDIENTE (se registrará la fecha efectiva de autorización tras CHECKPOINT A)`
+- **Estado:** `IMPLEMENTADA — APROBACIÓN FORMAL PENDIENTE`
+- **Aprobador:** `Pendiente de autorización expresa del Responsable del proyecto tras revisión de la auditoría (no registrar aprobación formal sin dicha autorización).`
 - **Justificación:**
   1. Evitar ejecuciones duplicadas en operaciones críticas ante reintentos HTTP, pérdida de respuesta o concurrencia.
   2. Garantizar persistencia de las claves entre reinicios de la API.
@@ -158,14 +161,14 @@ Registrar de forma cronológica y auditable las decisiones de alcance y reglas d
   6. Centralizar la coordinación de operaciones concurrentes en PostgreSQL.
 - **Ámbito previsto:** `iam`, `orders`, `deliveries`, `inventory-purchasing`, `payments`, cierre de caja y liquidaciones de comisiones. Los módulos futuros quedan preparados para usar la infraestructura; no forman parte de esta implementación.
 - **Decisión técnica:**
-  1. **Tabla técnica `idempotency_keys` (41.ª tabla):** almacena reservas y resultados por ámbito `(establishment_id, actor_user_id, operation_key, idempotency_key)` con `UNIQUE` `uq_idempotency_keys_scope`, estado `IdempotencyStatus` (`IN_PROGRESS` | `COMPLETED`), `request_hash CHAR(64)` SHA-256, `lock_token UUID`, `locked_until`, `expires_at`, respuesta sanitizada y metadatos de recurso.
+  1. **Tabla técnica `idempotency_keys` (41.ª tabla):** almacena reservas y resultados por ámbito `(establishment_id, actor_user_id, operation_key, idempotency_key)` con `UNIQUE` `uq_idempotency_keys_scope`, estado `IdempotencyStatus` (`IN_PROGRESS` | `COMPLETED`), `request_hash CHAR(64)` SHA-256 sobre sobre canónico versionado (`IDEMPOTENCY_HASH_VERSION`, `operationKey`, método HTTP, payload, ruta y consulta), `lock_token UUID`, `locked_until`, `expires_at`, respuesta sanitizada y metadatos de recurso.
   2. **Política de retención:** TTL de retención predeterminado de **24 horas** (`IDEMPOTENCY_TTL_HOURS`, configurable por entorno); tiempo de bloqueo predeterminado de **60 segundos** (`IDEMPOTENCY_LOCK_TTL_MS`). Son conceptos independientes.
   3. **Naturaleza técnica y efímera:** `idempotency_keys` es una tabla técnica de infraestructura comparable a `refresh_tokens`; su expiración y purga controlada por lotes no contravienen `RNF-DAT-03`, que protege las entidades de negocio contra borrado físico.
   4. **Propiedad de ejecución (`lock_token`):** cada reserva o recuperación genera un UUID nuevo; la transacción de negocio bloquea la fila con `SELECT … FOR UPDATE`, verifica `status = IN_PROGRESS` y la coincidencia del `lock_token`, y solo entonces ejecuta negocio + auditoría + actualización a `COMPLETED` en una única transacción ACID. Un propietario antiguo no puede ejecutar ni confirmar tras perder la reserva.
-  5. **Recuperación:** una reserva `IN_PROGRESS` con bloqueo vencido o un registro expirado puede recuperarse atómicamente bajo bloqueo de fila; el competidor perdedor reevalúa el estado actual.
+  5. **Recuperación:** una reserva `IN_PROGRESS` con bloqueo vencido o un registro expirado puede recuperarse atómicamente bajo bloqueo de fila; el competidor perdedor reevalúa el estado actual. Si la retención expiró (`expires_at <= now`), la fila puede reutilizarse como nueva reserva con nuevo `request_hash`, `lock_token` y TTL; dentro de la retención un payload distinto devuelve `409`.
   6. **Purga:** `purgeExpired(batchLimit)` elimina únicamente registros técnicos elegibles (COMPLETED expirados o IN_PROGRESS con bloqueo vencido), por lotes y con `FOR UPDATE SKIP LOCKED`; no se programa ejecución automática en esta fase.
   7. **Política de seguridad:** prohibido persistir en `response_body` contraseñas temporales, contraseñas/hashes, JWT, access/refresh tokens, cookies, cabeceras de autorización, credenciales o secretos. La sanitización es obligatoria por operación mediante listas blancas explícitas; en IAM `temporaryPassword` se persiste y reproduce como `null`.
-  8. **Protocolo HTTP:** `Idempotency-Key` de entrada; `Idempotency-Replayed: true` en replay; `Retry-After: 1` cuando otra ejecución mantiene reserva activa; `409` por payload distinto o ejecución en progreso; `400` por clave malformada. Los `errorCode` y contratos de IAM se preservan.
+  8. **Protocolo HTTP:** `Idempotency-Key` de entrada; `Idempotency-Replayed: true` en replay; `Retry-After: 1` cuando otra ejecución mantiene reserva activa; `409` por payload distinto, ejecución en progreso, conflicto transaccional PostgreSQL (`P2034` → `IDEMPOTENCY_CONCURRENCY_CONFLICT`) o pérdida de propiedad (`IDEMPOTENCY_LOCK_LOST`); `400` por clave malformada. Los `errorCode` y contratos de IAM se preservan.
 - **Referencias:** [`docs/architecture/DATABASE-DESIGN.md`](./architecture/DATABASE-DESIGN.md) (§3.1, §4.2.1), [`docs/architecture/SYSTEM-ARCHITECTURE.md`](./architecture/SYSTEM-ARCHITECTURE.md) (§4.1, §4.3), [`docs/architecture/API-CONTRACTS.md`](./architecture/API-CONTRACTS.md) (§1.2), [`docs/PROJECT-STATE.md`](./PROJECT-STATE.md).
 
 ---

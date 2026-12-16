@@ -19,6 +19,13 @@ export const MAX_PURGE_BATCH_LIMIT = 1_000;
 
 export const IN_PROGRESS_RETRY_AFTER_SECONDS = 1;
 
+/**
+ * Versión del contrato de canonización/hash del request (DEC-013).
+ * Cualquier cambio en el algoritmo de canonización o en el sobre del hash debe
+ * incrementar esta versión para no invalidar silenciosamente claves existentes.
+ */
+export const IDEMPOTENCY_HASH_VERSION = 1;
+
 function parseBoundedInt(
   raw: string | undefined,
   fallback: number,
