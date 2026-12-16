@@ -225,3 +225,267 @@ export interface ListAuditLogsParams {
   search?: string;
   sortOrder?: SortOrder;
 }
+
+// ============================================================================
+// Ola 1B — Configuraciones del establecimiento (SCR-17)
+// ============================================================================
+
+export interface CommissionWeights {
+  PRINCIPAL: string;
+  SUPPORT: string;
+}
+
+export type SplitPolicy = 'EQUAL_50_50' | 'CUSTOM_WEIGHTS' | string;
+
+export interface CommissionRuleItem {
+  id: string;
+  rate: string;
+  splitPolicy: SplitPolicy;
+  defaultTwoDriverWeights: CommissionWeights;
+  effectiveFrom: string;
+  effectiveTo: string | null;
+  createdAt: string;
+  createdByUser: {
+    id: string;
+    username: string;
+    fullName: string;
+  };
+}
+
+export interface ExchangeRateItem {
+  id: string;
+  fromCurrency: string;
+  toCurrency: string;
+  rate: string;
+  effectiveFrom: string;
+  effectiveTo: string | null;
+  createdAt: string;
+  createdByUser: {
+    id: string;
+    username: string;
+    fullName: string;
+  };
+}
+
+export interface EstablishmentSettingsData {
+  establishment: {
+    id: string;
+    code: string;
+    name: string;
+    slug: string;
+    logoAssetPath: string | null;
+    isActive: boolean;
+  };
+  general: {
+    defaultCurrency: string;
+    locationProbableThreshold: string;
+    locationSuggestedThreshold: string;
+    updatedAt: string;
+    updatedBy: {
+      id: string;
+      username: string;
+      fullName: string;
+    };
+  } | null;
+  commissionRule: CommissionRuleItem | null;
+  exchangeRate: ExchangeRateItem | null;
+}
+
+export interface VersionCommissionRuleInput {
+  rate: string;
+  splitPolicy?: string;
+  defaultTwoDriverWeights?: CommissionWeights;
+}
+
+export interface VersionExchangeRateInput {
+  rate: string;
+}
+
+export interface UpdateGeneralSettingsInput {
+  locationProbableThreshold?: string;
+  locationSuggestedThreshold?: string;
+}
+
+export interface UpdateEstablishmentLogoInput {
+  logoAssetPath: string;
+}
+
+// ============================================================================
+// Ola 1B — Catálogo maestro (SCR-09)
+// ============================================================================
+
+export type SaleMode = 'EXCHANGE' | 'FULL_SALE' | 'STANDARD';
+
+export interface ProductCategoryItem {
+  id: string;
+  name: string;
+  code: string;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BrandItem {
+  id: string;
+  name: string;
+  code: string;
+  defaultColorName: string | null;
+  defaultColorHex: string | null;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProductSizeItem {
+  id: string;
+  label: string;
+  capacityValue: string;
+  capacityUnit: string;
+  isActive: boolean;
+  createdAt: string;
+}
+
+export interface ProductPriceItem {
+  id: string;
+  saleMode: SaleMode;
+  unitPriceNio: string;
+  effectiveFrom: string;
+  effectiveTo: string | null;
+  createdAt: string;
+  createdByUser: {
+    id: string;
+    username: string;
+    fullName: string;
+  };
+}
+
+export interface CatalogProduct {
+  id: string;
+  sku: string;
+  name: string;
+  colorOverride: string | null;
+  isCommissionable: boolean;
+  tracksEmptyReturn: boolean;
+  consumesMotoCapacity: boolean;
+  isActive: boolean;
+  deactivatedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  category: {
+    id: string;
+    name: string;
+    code: string;
+    isActive: boolean;
+  };
+  brand: {
+    id: string;
+    name: string;
+    code: string;
+    defaultColorName: string | null;
+    defaultColorHex: string | null;
+    isActive: boolean;
+  } | null;
+  size: {
+    id: string;
+    label: string;
+    capacityValue: string;
+    capacityUnit: string;
+    isActive: boolean;
+  } | null;
+  prices: ProductPriceItem[];
+}
+
+export interface CatalogListParams {
+  page?: number;
+  limit?: number;
+  search?: string;
+  isActive?: boolean | '';
+  sortBy?: string;
+  sortOrder?: SortOrder;
+}
+
+export interface ProductListParams extends CatalogListParams {
+  categoryId?: string;
+  brandId?: string;
+  sizeId?: string;
+  isCommissionable?: boolean | '';
+}
+
+export interface PriceHistoryParams {
+  page?: number;
+  limit?: number;
+  saleMode?: SaleMode | '';
+}
+
+export interface CreateCategoryInput {
+  name: string;
+  code: string;
+  isActive?: boolean;
+}
+
+export interface UpdateCategoryInput {
+  name?: string;
+  code?: string;
+  isActive?: boolean;
+}
+
+export interface CreateBrandInput {
+  name: string;
+  code: string;
+  defaultColorName?: string | null;
+  defaultColorHex?: string | null;
+  isActive?: boolean;
+}
+
+export interface UpdateBrandInput {
+  name?: string;
+  code?: string;
+  defaultColorName?: string | null;
+  defaultColorHex?: string | null;
+  isActive?: boolean;
+}
+
+export interface CreateSizeInput {
+  label: string;
+  capacityValue: string;
+  capacityUnit: string;
+  isActive?: boolean;
+}
+
+export interface UpdateSizeInput {
+  label?: string;
+  capacityValue?: string;
+  capacityUnit?: string;
+  isActive?: boolean;
+}
+
+export interface CreateProductInput {
+  sku: string;
+  name: string;
+  categoryId: string;
+  brandId?: string | null;
+  sizeId?: string | null;
+  colorOverride?: string | null;
+  isCommissionable?: boolean;
+  tracksEmptyReturn?: boolean;
+  consumesMotoCapacity?: boolean;
+  isActive?: boolean;
+}
+
+export interface UpdateProductInput {
+  sku?: string;
+  name?: string;
+  categoryId?: string;
+  brandId?: string | null;
+  sizeId?: string | null;
+  colorOverride?: string | null;
+  isCommissionable?: boolean;
+  tracksEmptyReturn?: boolean;
+  consumesMotoCapacity?: boolean;
+  isActive?: boolean;
+}
+
+export interface VersionProductPriceInput {
+  saleMode: SaleMode;
+  unitPriceNio: string;
+}

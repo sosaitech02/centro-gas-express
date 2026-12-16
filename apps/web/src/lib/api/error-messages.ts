@@ -60,6 +60,29 @@ export function getHumanErrorMessage(
       return 'Detectamos un conflicto con una operación previa. Cierra el formulario e inténtalo de nuevo.';
     case 'EMPTY_UPDATE_PAYLOAD':
       return 'Realiza al menos un cambio antes de guardar.';
+    case 'CATEGORY_CODE_TAKEN':
+      return 'Ya existe una categoría con ese código en el establecimiento.';
+    case 'BRAND_CODE_TAKEN':
+      return 'Ya existe una marca con ese código en el establecimiento.';
+    case 'SIZE_LABEL_TAKEN':
+      return 'Ya existe un tamaño con esa etiqueta en el establecimiento.';
+    case 'PRODUCT_SKU_TAKEN':
+      return 'Ya existe un producto con ese SKU en el establecimiento.';
+    case 'EXCHANGE_REQUIRES_EMPTY_RETURN':
+      return 'La modalidad Intercambio requiere que el producto rastree el retorno del envase vacío.';
+    case 'INVALID_COMMISSION_WEIGHTS':
+      return 'Los pesos de reparto deben ser mayores que 0 y sumar exactamente 100 %.';
+    case 'INVALID_COMMISSION_RATE':
+      return 'La tasa de comisión debe ser un porcentaje válido entre 0 % y 100 %.';
+    case 'INVALID_EXCHANGE_RATE':
+      return 'El tipo de cambio debe ser mayor que 0.';
+    case 'INVALID_LOCATION_THRESHOLDS':
+      return 'Verifica los umbrales: 0 < sugerida < probable ≤ 1.0000.';
+    case 'COMMISSION_RULE_CONFLICT':
+    case 'EXCHANGE_RATE_CONFLICT':
+    case 'PRODUCT_PRICE_CONFLICT':
+    case 'CONCURRENCY_CONFLICT':
+      return 'Otra vigencia fue registrada simultáneamente. Recarga e intenta de nuevo.';
     case 'INVALID_DATE_RANGE':
       return 'La fecha inicial no puede ser posterior a la fecha final.';
     case 'INVALID_DATE_FORMAT':

@@ -4,16 +4,40 @@ import {
   type ApiErrorResponse,
   type AuditLogItem,
   type AuthSessionData,
+  type BrandItem,
+  type CatalogListParams,
+  type CatalogProduct,
+  type CommissionRuleItem,
+  type CreateBrandInput,
+  type CreateCategoryInput,
+  type CreateProductInput,
+  type CreateSizeInput,
   type CreateUserInput,
   type CreateUserResponseData,
   type DeactivateUserInput,
+  type EstablishmentSettingsData,
+  type ExchangeRateItem,
   type ListAuditLogsParams,
   type ListUsersParams,
   type LoginResponseData,
   type PaginatedApiEnvelope,
+  type PriceHistoryParams,
+  type ProductCategoryItem,
+  type ProductListParams,
+  type ProductPriceItem,
+  type ProductSizeItem,
   type ResetPasswordResponseData,
+  type UpdateBrandInput,
+  type UpdateCategoryInput,
+  type UpdateEstablishmentLogoInput,
+  type UpdateGeneralSettingsInput,
+  type UpdateProductInput,
+  type UpdateSizeInput,
   type UpdateUserInput,
   type UserListItem,
+  type VersionCommissionRuleInput,
+  type VersionExchangeRateInput,
+  type VersionProductPriceInput,
 } from './types';
 
 const API_BASE_URL =
@@ -402,6 +426,272 @@ export const auditApi = {
         method: 'GET',
         establishmentId: opts?.establishmentId,
         signal: opts?.signal,
+      },
+    );
+  },
+};
+
+// ============================================================================
+// Ola 1B — Configuraciones del establecimiento (SCR-17)
+// ============================================================================
+
+interface SettingsQuery {
+  page?: number;
+  limit?: number;
+  sortOrder?: 'asc' | 'desc';
+}
+
+type GeneralSettingsUpdateResult = NonNullable<
+  EstablishmentSettingsData['general']
+> & { establishmentId: string };
+
+export const settingsApi = {
+  get(opts?: { establishmentId?: string | null; signal?: AbortSignal }) {
+    return apiRequest<ApiEnvelope<EstablishmentSettingsData>>('/settings', {
+      method: 'GET',
+      establishmentId: opts?.establishmentId,
+      signal: opts?.signal,
+    });
+  },
+
+  listCommissionRules(
+    params: SettingsQuery,
+    opts?: { establishmentId?: string | null; signal?: AbortSignal },
+  ) {
+    const query = buildQueryString(params as Record<string, unknown>);
+    return apiRequest<PaginatedApiEnvelope<CommissionRuleItem>>(
+      `/settings/commission-rules${query}`,
+      {
+        method: 'GET',
+        establishmentId: opts?.establishmentId,
+        signal: opts?.signal,
+      },
+    );
+  },
+
+  versionCommissionRule(
+    input: VersionCommissionRuleInput,
+    opts?: { establishmentId?: string | null },
+  ) {
+    return apiRequest<ApiEnvelope<CommissionRuleItem>>(
+      '/settings/commission-rules',
+      {
+        method: 'POST',
+        body: input,
+        establishmentId: opts?.establishmentId,
+      },
+    );
+  },
+
+  listExchangeRates(
+    params: SettingsQuery,
+    opts?: { establishmentId?: string | null; signal?: AbortSignal },
+  ) {
+    const query = buildQueryString(params as Record<string, unknown>);
+    return apiRequest<PaginatedApiEnvelope<ExchangeRateItem>>(
+      `/settings/exchange-rates${query}`,
+      {
+        method: 'GET',
+        establishmentId: opts?.establishmentId,
+        signal: opts?.signal,
+      },
+    );
+  },
+
+  versionExchangeRate(
+    input: VersionExchangeRateInput,
+    opts?: { establishmentId?: string | null },
+  ) {
+    return apiRequest<ApiEnvelope<ExchangeRateItem>>(
+      '/settings/exchange-rates',
+      {
+        method: 'POST',
+        body: input,
+        establishmentId: opts?.establishmentId,
+      },
+    );
+  },
+
+  updateGeneral(
+    input: UpdateGeneralSettingsInput,
+    opts?: { establishmentId?: string | null },
+  ) {
+    return apiRequest<ApiEnvelope<GeneralSettingsUpdateResult>>(
+      '/settings/general',
+      {
+        method: 'PATCH',
+        body: input,
+        establishmentId: opts?.establishmentId,
+      },
+    );
+  },
+
+  updateLogo(
+    input: UpdateEstablishmentLogoInput,
+    opts?: { establishmentId?: string | null },
+  ) {
+    return apiRequest<ApiEnvelope<EstablishmentSettingsData['establishment']>>(
+      '/settings/establishment-logo',
+      {
+        method: 'PATCH',
+        body: input,
+        establishmentId: opts?.establishmentId,
+      },
+    );
+  },
+};
+
+// ============================================================================
+// Ola 1B — Catálogo maestro (SCR-09)
+// ============================================================================
+
+type CatalogReadOpts = { establishmentId?: string | null; signal?: AbortSignal };
+type CatalogWriteOpts = { establishmentId?: string | null };
+
+export const catalogApi = {
+  listCategories(params: CatalogListParams, opts?: CatalogReadOpts) {
+    const query = buildQueryString(params as Record<string, unknown>);
+    return apiRequest<PaginatedApiEnvelope<ProductCategoryItem>>(
+      `/catalog/categories${query}`,
+      {
+        method: 'GET',
+        establishmentId: opts?.establishmentId,
+        signal: opts?.signal,
+      },
+    );
+  },
+
+  createCategory(input: CreateCategoryInput, opts?: CatalogWriteOpts) {
+    return apiRequest<ApiEnvelope<ProductCategoryItem>>('/catalog/categories', {
+      method: 'POST',
+      body: input,
+      establishmentId: opts?.establishmentId,
+    });
+  },
+
+  updateCategory(id: string, input: UpdateCategoryInput, opts?: CatalogWriteOpts) {
+    return apiRequest<ApiEnvelope<ProductCategoryItem>>(
+      `/catalog/categories/${id}`,
+      {
+        method: 'PATCH',
+        body: input,
+        establishmentId: opts?.establishmentId,
+      },
+    );
+  },
+
+  listBrands(params: CatalogListParams, opts?: CatalogReadOpts) {
+    const query = buildQueryString(params as Record<string, unknown>);
+    return apiRequest<PaginatedApiEnvelope<BrandItem>>(`/catalog/brands${query}`, {
+      method: 'GET',
+      establishmentId: opts?.establishmentId,
+      signal: opts?.signal,
+    });
+  },
+
+  createBrand(input: CreateBrandInput, opts?: CatalogWriteOpts) {
+    return apiRequest<ApiEnvelope<BrandItem>>('/catalog/brands', {
+      method: 'POST',
+      body: input,
+      establishmentId: opts?.establishmentId,
+    });
+  },
+
+  updateBrand(id: string, input: UpdateBrandInput, opts?: CatalogWriteOpts) {
+    return apiRequest<ApiEnvelope<BrandItem>>(`/catalog/brands/${id}`, {
+      method: 'PATCH',
+      body: input,
+      establishmentId: opts?.establishmentId,
+    });
+  },
+
+  listSizes(params: CatalogListParams, opts?: CatalogReadOpts) {
+    const query = buildQueryString(params as Record<string, unknown>);
+    return apiRequest<PaginatedApiEnvelope<ProductSizeItem>>(`/catalog/sizes${query}`, {
+      method: 'GET',
+      establishmentId: opts?.establishmentId,
+      signal: opts?.signal,
+    });
+  },
+
+  createSize(input: CreateSizeInput, opts?: CatalogWriteOpts) {
+    return apiRequest<ApiEnvelope<ProductSizeItem>>('/catalog/sizes', {
+      method: 'POST',
+      body: input,
+      establishmentId: opts?.establishmentId,
+    });
+  },
+
+  updateSize(id: string, input: UpdateSizeInput, opts?: CatalogWriteOpts) {
+    return apiRequest<ApiEnvelope<ProductSizeItem>>(`/catalog/sizes/${id}`, {
+      method: 'PATCH',
+      body: input,
+      establishmentId: opts?.establishmentId,
+    });
+  },
+
+  listProducts(params: ProductListParams, opts?: CatalogReadOpts) {
+    const query = buildQueryString(params as Record<string, unknown>);
+    return apiRequest<PaginatedApiEnvelope<CatalogProduct>>(
+      `/catalog/products${query}`,
+      {
+        method: 'GET',
+        establishmentId: opts?.establishmentId,
+        signal: opts?.signal,
+      },
+    );
+  },
+
+  createProduct(input: CreateProductInput, opts?: CatalogWriteOpts) {
+    return apiRequest<ApiEnvelope<CatalogProduct>>('/catalog/products', {
+      method: 'POST',
+      body: input,
+      establishmentId: opts?.establishmentId,
+    });
+  },
+
+  updateProduct(id: string, input: UpdateProductInput, opts?: CatalogWriteOpts) {
+    return apiRequest<ApiEnvelope<CatalogProduct>>(`/catalog/products/${id}`, {
+      method: 'PATCH',
+      body: input,
+      establishmentId: opts?.establishmentId,
+    });
+  },
+
+  deactivateProduct(id: string, opts?: CatalogWriteOpts) {
+    return apiRequest<ApiEnvelope<CatalogProduct>>(
+      `/catalog/products/${id}/deactivate`,
+      {
+        method: 'PATCH',
+        body: {},
+        establishmentId: opts?.establishmentId,
+      },
+    );
+  },
+
+  listPrices(productId: string, params: PriceHistoryParams, opts?: CatalogReadOpts) {
+    const query = buildQueryString(params as Record<string, unknown>);
+    return apiRequest<PaginatedApiEnvelope<ProductPriceItem>>(
+      `/catalog/products/${productId}/prices${query}`,
+      {
+        method: 'GET',
+        establishmentId: opts?.establishmentId,
+        signal: opts?.signal,
+      },
+    );
+  },
+
+  versionPrice(
+    productId: string,
+    input: VersionProductPriceInput,
+    opts?: CatalogWriteOpts,
+  ) {
+    return apiRequest<ApiEnvelope<ProductPriceItem>>(
+      `/catalog/products/${productId}/prices`,
+      {
+        method: 'POST',
+        body: input,
+        establishmentId: opts?.establishmentId,
       },
     );
   },

@@ -119,7 +119,7 @@ export const BACKOFFICE_NAV_GROUPS: BackofficeNavGroup[] = [
         group: 'Inventario y Abastecimiento',
         icon: 'catalog',
         requiredPermission: PERMISSIONS.CATALOG_MANAGE,
-        waveLabel: 'Ola 1',
+        waveLabel: null,
         navigable: true,
       },
       {
@@ -241,7 +241,7 @@ export const BACKOFFICE_NAV_GROUPS: BackofficeNavGroup[] = [
         group: 'Administración',
         icon: 'settings',
         requiredPermission: PERMISSIONS.SETTINGS_GENERAL_MANAGE,
-        waveLabel: 'Ola 1',
+        waveLabel: null,
         navigable: true,
       },
     ],
