@@ -1,7 +1,7 @@
 # CGE — Registro de Decisiones y Propuestas (Decision Log)
 
-- **Estado del documento:** `APROBADO (Línea base GATE-01, GATE-02 y GATE-03)`
-- **Versión:** `0.5.0`
+- **Estado del documento:** `APROBADO (Línea base GATE-01, GATE-02 y GATE-03 + DEC-013)`
+- **Versión:** `0.5.1`
 - **Última actualización:** `2026-12-16`
 - **Ubicación:** `docs/DECISION-LOG.md`
 
@@ -145,13 +145,20 @@ Registrar de forma cronológica y auditable las decisiones de alcance y reglas d
   3. **Segregación en liquidación de comisiones:** `Contabilidad` puede **preparar y consultar** pre-liquidaciones (`status = DRAFT`, permiso `commissions.prepare_settlement`), pero **únicamente `Administrador General` aprueba y ejecuta la liquidación definitiva e inmutable (`commissions.settle`)** y las notas de ajuste auditadas (`commissions.adjust`).
 - **Referencias:** [`docs/security/RBAC-MATRIX.md`](./security/RBAC-MATRIX.md) (§3 y §4), [`docs/architecture/API-CONTRACTS.md`](./architecture/API-CONTRACTS.md), [`docs/architecture/DATABASE-DESIGN.md`](./architecture/DATABASE-DESIGN.md).
 
-> **Nota de gobernanza (2026-12-16):** `DEC-013` está implementada y auditada técnicamente, pero su aprobación formal permanece pendiente de autorización expresa del Responsable tras `CHECKPOINT A`. Hasta entonces no debe tratarse como `CONFIRMED`.
-
 ### DEC-013 - Idempotencia persistente y transaccional en PostgreSQL
 - **Fecha de referencia:** `2026-12-16`
-- **Fecha de aprobación:** `PENDIENTE (se registrará la fecha efectiva de autorización tras CHECKPOINT A)`
-- **Estado:** `IMPLEMENTADA — APROBACIÓN FORMAL PENDIENTE`
-- **Aprobador:** `Pendiente de autorización expresa del Responsable del proyecto tras revisión de la auditoría (no registrar aprobación formal sin dicha autorización).`
+- **Fecha de aprobación formal:** `2026-12-16`
+- **Estado:** `CONFIRMED`
+- **Aprobador:** Ramón Sosa — Responsable del proyecto (autorización expresa posterior a la auditoría técnica de `CHECKPOINT A`).
+- **Historial de estado (trazabilidad):**
+  1. `2026-12-16` — Autorización de ejecución de DEC-013 V2 e implementación en el commit `d080bd7` (`feat(infra): implement persistent PostgreSQL idempotency_keys (DEC-013)`).
+  2. `2026-12-16` — Auditoría técnica profunda; estado documentado como `IMPLEMENTADA — APROBACIÓN FORMAL PENDIENTE`; correcciones en el commit `ffb9c16` (`fix(infra): harden DEC-013 idempotency semantics after audit`). Resultado: `APROBABLE TÉCNICAMENTE`.
+  3. `2026-12-16` — Aprobación formal por Ramón Sosa (Responsable del proyecto); estado `CONFIRMED`. La publicación en `origin/main` requirió autorización independiente.
+- **Evidencias de auditoría:** `pnpm typecheck`/`lint`/`build` en verde; Jest API `104/104 PASS` (incluye 22 E2E y 20 unitarias de idempotencia contra PostgreSQL real aislado `cge_api_test`); Playwright `18/18 PASS` (BD aislada `cge_sutiaba_e2e`); `pnpm db:verify` `8/8 PASS` (41 tablas; enum, 17 columnas, 3 índices, 3 FK incluida la compuesta a `user_establishments`, 5 `CHECK`); 64 enlaces internos verificados y 0 rotos; contadores de `cge_sutiaba_dev` sin cambios.
+- **Riesgos residuales aceptados:**
+  1. Carrera preexistente de `driverCode` autogenerado en altas concurrentes de `DRIVER` en IAM (fuera del alcance de DEC-013).
+  2. `P2028` sin mapeo idempotente específico (cae al filtro global de excepciones).
+  3. Purga automática de `idempotency_keys` diferida por diseño; `purgeExpired(batchLimit)` disponible para ejecución manual.
 - **Justificación:**
   1. Evitar ejecuciones duplicadas en operaciones críticas ante reintentos HTTP, pérdida de respuesta o concurrencia.
   2. Garantizar persistencia de las claves entre reinicios de la API.
@@ -169,6 +176,7 @@ Registrar de forma cronológica y auditable las decisiones de alcance y reglas d
   6. **Purga:** `purgeExpired(batchLimit)` elimina únicamente registros técnicos elegibles (COMPLETED expirados o IN_PROGRESS con bloqueo vencido), por lotes y con `FOR UPDATE SKIP LOCKED`; no se programa ejecución automática en esta fase.
   7. **Política de seguridad:** prohibido persistir en `response_body` contraseñas temporales, contraseñas/hashes, JWT, access/refresh tokens, cookies, cabeceras de autorización, credenciales o secretos. La sanitización es obligatoria por operación mediante listas blancas explícitas; en IAM `temporaryPassword` se persiste y reproduce como `null`.
   8. **Protocolo HTTP:** `Idempotency-Key` de entrada; `Idempotency-Replayed: true` en replay; `Retry-After: 1` cuando otra ejecución mantiene reserva activa; `409` por payload distinto, ejecución en progreso, conflicto transaccional PostgreSQL (`P2034` → `IDEMPOTENCY_CONCURRENCY_CONFLICT`) o pérdida de propiedad (`IDEMPOTENCY_LOCK_LOST`); `400` por clave malformada. Los `errorCode` y contratos de IAM se preservan.
+- **Commits de referencia:** `d080bd7` (implementación) y `ffb9c16` (endurecimiento posterior a la auditoría).
 - **Referencias:** [`docs/architecture/DATABASE-DESIGN.md`](./architecture/DATABASE-DESIGN.md) (§3.1, §4.2.1), [`docs/architecture/SYSTEM-ARCHITECTURE.md`](./architecture/SYSTEM-ARCHITECTURE.md) (§4.1, §4.3), [`docs/architecture/API-CONTRACTS.md`](./architecture/API-CONTRACTS.md) (§1.2), [`docs/PROJECT-STATE.md`](./PROJECT-STATE.md).
 
 ---

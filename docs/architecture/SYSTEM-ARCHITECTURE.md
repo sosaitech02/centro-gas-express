@@ -4,7 +4,7 @@
 - **Versión:** `1.1.0`
 - **Última actualización:** `2026-12-16`
 - **Ubicación:** `docs/architecture/SYSTEM-ARCHITECTURE.md`
-- **Línea base normativa:** `docs/` `v0.5.0` (`GATE-01`, `GATE-02` y `GATE-03` `APPROVED`; `PROP-001`, `PROP-002`, `PROP-003`, `PROP-OQ-004`, `PROP-OQ-006` y `DEC-012` aprobadas; `DEC-013` implementada con aprobación formal pendiente).
+- **Línea base normativa:** `docs/` `v0.5.0` (`GATE-01`, `GATE-02` y `GATE-03` `APPROVED`; `PROP-001`, `PROP-002`, `PROP-003`, `PROP-OQ-004`, `PROP-OQ-006`, `DEC-012` y `DEC-013` aprobadas).
 
 ---
 

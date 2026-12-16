@@ -20,7 +20,7 @@
 - **Autenticación:** `Authorization: Bearer <accessToken>` + cookie `HttpOnly; Secure; SameSite=Lax` para `refresh_token`.
 - **Bloqueo `must_change_password`:** Si `users.must_change_password === true`, el guard bloquea **todas** las rutas operativas con `HTTP 403` (`errorCode: "PASSWORD_CHANGE_REQUIRED"`), permitiendo únicamente `POST /api/v1/auth/change-password` y `POST /api/v1/auth/logout`.
 - **Contexto de establecimiento (`DEC-006`, `RNF-SEG-02`):** Cabecera `X-Establishment-Id: <uuid>` validada en `EstablishmentContextGuard` contra `user_establishments`. Para `GENERAL_ADMIN`, los endpoints de dashboard consolidado aceptan `scope=consolidated` solo sobre sus sedes autorizadas.
-- **Idempotencia persistente (`DEC-013` — implementación auditada; aprobación formal pendiente):**
+- **Idempotencia persistente (`CONFIRMED` — `DEC-013`, aprobada `2026-12-16`):**
   - **Cabecera de entrada:** `Idempotency-Key` (8–128 caracteres, patrón `^[A-Za-z0-9._:-]+$`). No se normaliza silenciosamente; una clave malformada devuelve `400 INVALID_IDEMPOTENCY_KEY`. La obligatoriedad se declara por endpoint; los endpoints IAM (`POST /users`, `POST /users/:id/reset-password`) conservan su comportamiento contractual actual.
   - **Cabecera de salida (replay):** `Idempotency-Replayed: true` (ausente en la primera ejecución).
   - **Cabecera de espera:** `Retry-After: 1` cuando otra ejecución mantiene una reserva activa.

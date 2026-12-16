@@ -1,6 +1,6 @@
 # CGE — Estado Actual del Proyecto (Project State)
 
-- **Estado del documento:** `APROBADO (Línea base GATE-01..GATE-04 + Ola 1) + DEC-013 implementada (aprobación formal pendiente)`
+- **Estado del documento:** `APROBADO (Línea base GATE-01..GATE-04 + Ola 1 + DEC-013 CONFIRMED)`
 - **Versión:** `0.7.0`
 - **Última actualización:** `2026-12-16`
 - **Ubicación:** `docs/PROJECT-STATE.md`
@@ -14,7 +14,7 @@
 - **Organización / Establecimiento objetivo del MVP:** Centro Gas Express — Establecimiento **Centro Gas Express Sutiaba** (`CONFIRMED`), bajo arquitectura de aislamiento total por establecimiento (`DEC-006`).
 - **Stack tecnológico aprobado (`PROP-001`):** Next.js `15.5.29` + React `19.3.1` + TypeScript `5.9.3` + Tailwind CSS `4.3.5` (frontend), NestJS `11.2.12` + TypeScript (backend), PostgreSQL `16.15` (Docker local), Prisma `6.19.3` y Jest `29.7.0` en monolito modular con frontend y backend separados (`CONFIRMED / APPROVED`).
 - **Estado del código fuente e infraestructura:** **Ola 1 (1A.1, 1A.2, 1A.3, 1B.1, 1B.2) implementada y verificada** + **DEC-013 incorporada (`2026-12-16`)**: Prisma **41 tablas** (40 MVP + `idempotency_keys` técnica), migración aditiva `20261216152240_add_idempotency_keys_dec_013` aplicada, `verify-db.ts` en verde, `IdempotencyModule`/`IdempotencyService` persistentes en PostgreSQL (sin Redis ni memoria), IAM migrado al servicio común, `apps/api` NestJS y `apps/web` Next.js (`/users`, `/audit`, `/settings`, `/catalog`) con `typecheck`/`lint`/`build` en verde, Jest API `104/104 PASS` (incluye regresión 1A-1B y DEC-013 con hash canónico versionado y conflicto transaccional controlado) y Playwright `18/18 PASS` sobre BD aislada. **Ola 2 (clientes, ubicaciones, pedidos) todavía NO iniciada.**
-- **Estado de aprobaciones (Gates):** **`GATE-01` a `GATE-04` (`04A`, `04B`, `04C`) están `APPROVED`** (`2026-12-15`). **`GATE-05` a `GATE-07` permanecen estrictamente en `PENDING`** (ver [`GATES-REGISTRY.md`](./GATES-REGISTRY.md)). `DEC-013` queda técnicamente implementada a la espera de aprobación formal del Responsable.
+- **Estado de aprobaciones (Gates):** **`GATE-01` a `GATE-04` (`04A`, `04B`, `04C`) están `APPROVED`** (`2026-12-15`). **`GATE-05` a `GATE-07` permanecen estrictamente en `PENDING`** (ver [`GATES-REGISTRY.md`](./GATES-REGISTRY.md)). `DEC-013` está `CONFIRMED` (aprobación formal de Ramón Sosa, Responsable del proyecto, `2026-12-16`; commits `d080bd7` y `ffb9c16`). Su publicación en `origin/main` se autorizó de forma independiente.
 
 ---
 
@@ -61,7 +61,7 @@
 | **Diseño UX/UI Complementario (`GATE-04B`)** | `APPROVED` | 11 pantallas (`SCR-02`, `SCR-06`..`SCR-13`, `SCR-16`, `SCR-17`) validadas visualmente `OK` en Stitch `5396965918396459445`. Cobertura UX/UI cerrada: **21/21 pantallas aprobadas**. |
 | **Fundación Técnica (`GATE-04C`)** | `APPROVED` | `04C.1` (Docker Postgres 16 + Prisma + seed + `verify-db`) + `04C.2` (NestJS API + Next.js Web `DESIGN.md` + `typecheck`/`lint`/`build` + Jest + humo `200`). **`GATE-04` global `APPROVED`.** |
 | **Ola 1 (1A + 1B)** | `IMPLEMENTADA / APROBADA` | IAM/Usuarios/Auditoría (`/users`, `/audit`), Configuraciones (`/settings`) y Catálogo (`/catalog`) operativos; Playwright 18/18 y Jest API en verde sobre BD aislada. |
-| **Infraestructura de Idempotencia (`DEC-013`)** | `IMPLEMENTADA (pendiente aprobación formal)` | 41 tablas (`idempotency_keys`), `IdempotencyModule`/`IdempotencyService` persistentes, IAM migrado sin reserva en memoria, pruebas de concurrencia/seguridad/recuperación. **Ola 2 no iniciada.** |
+| **Infraestructura de Idempotencia (`DEC-013`)** | `CONFIRMED` (`2026-12-16`, Ramón Sosa) — publicación autorizada | 41 tablas (`idempotency_keys`), `IdempotencyModule`/`IdempotencyService` persistentes, IAM migrado sin reserva en memoria, pruebas de concurrencia/seguridad/recuperación. **Ola 2 no iniciada.** |
 | **Implementación MVP — Olas 2 a 4 (`GATE-05`)** | `PENDING` | **Ola 2 NO iniciada** (Clientes, Ubicaciones con normalización/diccionario cardinal + `pg_trgm`, Pedidos). `GATE-05` no aprobado. |
 | **Impresión Operativa de Ubicaciones (`GATE-06`)** | `PENDING` *(Segunda Fase)* | `OQ-009` y `OQ-010` diferidas sin bloquear MVP. |
 | **Pagos Electrónicos en Línea (`GATE-07`)** | `PENDING` *(Segunda Fase)* | `PROP-003` aprobada como principio futuro; `OQ-011`..`015` diferidas y sin proveedor seleccionado. |
