@@ -132,7 +132,7 @@
 | Método | Ruta (`/api/v1/...`) | Permiso RBAC exacto | Propósito | Reglas / Validaciones clave | Códigos HTTP |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `GET` | `/orders` | `orders.read` | Listar pedidos con filtros (fechas, estado, cliente, motorizado, canal). | `DRIVER` solo recibe pedidos donde es participante (`scope: own`). | `200`, `403` |
-| `POST` | `/orders` | `orders.create` | Crear pedido asociando explícitamente `customerId` + `locationId` e ítems (`EXCHANGE`, `FULL_SALE`, `STANDARD`). | `Idempotency-Key`; congela *snapshots* de dirección/referencias, precio vigente e `isCommissionable`. Rechaza cantidades `<= 0`. | `201`, `400`, `403`, `422` |
+| `POST` | `/orders` | `orders.create` | Crear pedido asociando cliente (`customerId` existente o `inlineCustomer` con teléfono estrictamente opcional) + ubicación (`locationId` existente o `inlineLocation` con dirección principal y referencias separadas) + ítems (`EXCHANGE`, `FULL_SALE`, `STANDARD`) y asignación inmediata opcional (`assignDriverIds` de 1–2 motorizados disponibles). | `Idempotency-Key` (`DEC-013`) en una sola transacción ACID; congela *snapshots* de cliente/dirección/referencias, precio vigente e `isCommissionable`; valida `EXCHANGE` solo si `tracksEmptyReturn = true`; responde `409 POSSIBLE_DUPLICATE` si `inlineLocation` supera umbral probable sin confirmación manual (`confirmDuplicate: true`) y `sharedPhoneWarning` no bloqueante si el teléfono ya existe; rechaza cantidades `<= 0`. | `201`, `400`, `403`, `409`, `422` |
 | `GET` | `/orders/:id` | `orders.read` | Detalle completo del pedido, *snapshots*, historial de estados, entregas y pagos. | `DRIVER` recibe `403`/`404` si no es participante. | `200`, `403`, `404` |
 | `PATCH` | `/orders/:id` | `orders.update_draft` | Editar ítems o ubicación mientras esté en `PENDING_APPROVAL`. | Bloqueado (`422`) tras aprobación/despacho. | `200`, `400`, `403`, `422` |
 | `POST` | `/orders/:id/approve` | `orders.approve` | Aprobar pedido (`PENDING_APPROVAL → APPROVED`). | Registra `approved_by_user_id`, `approved_at` y `order_status_history`. | `200`, `403`, `422` |
@@ -161,7 +161,8 @@
 | `PATCH` | `/drivers/:id` | `drivers.manage` | Actualizar placa, capacidad de moto o desactivar perfil de motorizado. | Exclusivo `GENERAL_ADMIN`. | `200`, `400`, `403`, `404` |
 | `POST` | `/deliveries` | `deliveries.assign` | Asignar pedido aprobado a **1 o 2 motorizados** (`STANDARD_ORDER`) o crear despacho de reemplazo (`DAMAGED_REPLACEMENT`). | Valida suma de pesos `= 1.0000` (por defecto `1.0` o `50/50` desde `commission_rules`) y advierte si supera `moto_cylinder_capacity`. Registra `assigned_at`. | `201`, `400`, `403`, `409`, `422` |
 | `PATCH` | `/deliveries/:id/reassign` | `deliveries.reassign` | Reasignar participantes efectivos antes de la entrega confirmada (`P-07`). | Solo permitido en `ASSIGNED` o `IN_TRANSIT`. | `200`, `400`, `403`, `422` |
-| `GET` | `/deliveries/my` | `orders.read` (`DRIVER`) | Bandeja móvil de entregas asignadas e historial propio del `Motorizado`. | Filtra obligatoriamente por `driverId` del JWT (`scope: own`). | `200`, `403` |
+| `GET` | `/deliveries/my` | `orders.read` (`DRIVER`) | Bandeja móvil de entregas asignadas e historial propio del `Motorizado` (`SCR-18`, `SCR-20`). | Filtra obligatoriamente por `driverId` del JWT (`scope: own`). Incluye conteos de entregas completadas, cilindros entregados y duración dual. | `200`, `403` |
+| `GET` | `/deliveries/:id` | `orders.read` | Detalle operativo de una entrega específica con *snapshots* de dirección principal y referencias separadas (`SCR-19`). | `DRIVER` solo puede leer entregas donde es participante (`403` en entrega ajena). | `200`, `403`, `404` |
 | `POST` | `/deliveries/:id/transition` | `deliveries.transition` | Transicionar estado (`ASSIGNED → IN_TRANSIT`, `IN_TRANSIT → DELIVERED` o `FAILED`). | `Idempotency-Key`. Registra `in_transit_at` / `delivered_at` y calcula **duración dual** (`total_duration_seconds`, `transit_duration_seconds`). Al pasar a `DELIVERED`: cierra custodia, ingresa vacío (si `EXCHANGE`), confirma venta y devenga `commission_entries` atómicamente (o `0` si `DAMAGED_REPLACEMENT`/`FAILED`). | `200`, `400`, `403`, `409`, `422` |
 | `GET` | `/commissions/entries` | `commissions.read` | Listar comisiones devengadas, pendientes, liquidadas o ajustadas. | `DRIVER` solo consulta sus propias entradas (`scope: own`). | `200`, `403` |
 | `GET` | `/commissions/settlements` | `commissions.read` | Listar pre-liquidaciones (`DRAFT`) y liquidaciones (`SETTLED`/`VOIDED`). | `DRIVER` solo consulta sus liquidaciones `SETTLED`. | `200`, `403` |
@@ -242,15 +243,29 @@
 }
 ```
 
-### Flujo 3 — Creación de pedido, asignación 1–2 motorizados y entrega con duración dual + comisión ACID
+### Flujo 3 — Creación atómica de pedido (`SCR-04`), asignación 1–2 motorizados y entrega con duración dual
 ```json
-// POST /api/v1/orders (Request)
+// POST /api/v1/orders (Request — referencia existente y/o alta en línea en 1 transacción con Idempotency-Key DEC-013)
 {
   "customerId": "uuid-c1",
+  "inlineCustomer": {
+    "fullName": "María López",
+    "phone": "+505 8888-1234",
+    "phoneType": "MOBILE"
+  },
   "locationId": "uuid-loc1",
+  "inlineLocation": {
+    "neighborhoodId": "uuid-sutiaba",
+    "primaryAddress": "De la iglesia 2 cuadras al oeste",
+    "additionalReferences": "Portón azul, casa esquinera",
+    "confirmDuplicate": false
+  },
   "sourceChannel": "PHONE",
-  "items": [{ "productId": "uuid-tropigas-25", "fulfillmentMode": "EXCHANGE", "quantity": 1 }]
+  "items": [{ "productId": "uuid-tropigas-25", "fulfillmentMode": "EXCHANGE", "quantity": 1 }],
+  "assignDriverIds": ["uuid-d1"]
 }
+// Nota: customerId y inlineCustomer son mutuamente excluyentes (phone es estrictamente opcional en inlineCustomer);
+// locationId y inlineLocation son mutuamente excluyentes; assignDriverIds (1..2 motorizados disponibles) es opcional.
 // POST /api/v1/deliveries (Asignación 2 motorizados con bolsa única 50/50 editable)
 {
   "orderId": "uuid-ord1",
@@ -261,6 +276,7 @@
   ]
 }
 // POST /api/v1/deliveries/:id/transition (Motorizado marca DELIVERED — respuesta)
+// Nota: En Ola 2B actualiza entrega/pedido/historial y duración dual; impacto Kardex y devengo commission_entries se activan en Ola 3.
 {
   "data": {
     "deliveryId": "uuid-del1",
@@ -270,11 +286,8 @@
     "deliveredAt": "2026-12-15T15:23:00.000Z",
     "totalDurationSeconds": 1380,
     "transitDurationSeconds": 900,
-    "commissionPoolNio": "50.00",
-    "commissionEntries": [
-      { "driverId": "uuid-d1", "weightSnapshot": "0.5000", "amountNio": "25.00" },
-      { "driverId": "uuid-d2", "weightSnapshot": "0.5000", "amountNio": "25.00" }
-    ]
+    "assignedToDeliveredSeconds": 1380,
+    "inTransitToDeliveredSeconds": 900
   }
 }
 ```
