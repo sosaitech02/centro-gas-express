@@ -6,7 +6,7 @@ import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { ModalDialog } from '@/components/ui/modal-dialog';
+import { ModalCancelButton, ModalDialog } from '@/components/ui/modal-dialog';
 import { usersApi } from '@/lib/api/client';
 import { getHumanErrorMessage } from '@/lib/api/error-messages';
 import type {
@@ -61,6 +61,23 @@ export default function EditUserModal({
   const isSelf = user.id === currentUserId;
   const showDriverFields = role === 'DRIVER';
   const showEstSelector = establishments.length > 1;
+
+  const hasUnsavedChanges =
+    fullName.trim() !== user.fullName ||
+    (email.trim().toLowerCase() || null) !== (user.email ?? null) ||
+    (!isSelf && role !== user.role) ||
+    (!isSelf && isActive !== user.isActive) ||
+    (showDriverFields &&
+      (driverCode.trim().toUpperCase() !== (user.driverProfile?.driverCode ?? '') ||
+        (vehiclePlate.trim().toUpperCase() || null) !==
+          (user.driverProfile?.vehiclePlate ?? null) ||
+        motoCapacity.trim() !==
+          (user.driverProfile?.motoCylinderCapacity != null
+            ? String(user.driverProfile.motoCylinderCapacity)
+            : ''))) ||
+    (showEstSelector &&
+      [...user.establishments.map((e) => e.id)].sort().join(',') !==
+        [...selectedEstIds].sort().join(','));
 
   function toggleEstablishment(estId: string) {
     setSelectedEstIds((prev) =>
@@ -173,6 +190,7 @@ export default function EditUserModal({
       open={Boolean(user)}
       onClose={onClose}
       preventClose={submitting}
+      hasUnsavedChanges={hasUnsavedChanges}
       title="Editar usuario"
       description={`Cuenta @${user.username}`}
       size="md"
@@ -336,14 +354,7 @@ export default function EditUserModal({
         ) : null}
 
         <div className="flex flex-col-reverse gap-2 border-t border-[var(--border-subtle)] pt-4 sm:flex-row sm:justify-end">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={onClose}
-            disabled={submitting}
-          >
-            Cancelar
-          </Button>
+          <ModalCancelButton disabled={submitting}>Cancelar</ModalCancelButton>
           <Button type="submit" disabled={submitting}>
             {submitting ? 'Guardando...' : 'Guardar cambios'}
           </Button>

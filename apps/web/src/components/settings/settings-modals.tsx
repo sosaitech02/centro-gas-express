@@ -7,7 +7,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { ModalDialog } from '@/components/ui/modal-dialog';
+import { ModalCancelButton, ModalDialog } from '@/components/ui/modal-dialog';
 import { settingsApi } from '@/lib/api/client';
 import { getHumanErrorMessage } from '@/lib/api/error-messages';
 import type {
@@ -267,6 +267,7 @@ export function ExchangeRateModal({
       title="Actualizar tipo de cambio USD → NIO"
       description="Tipo de cambio fijo manual. Cada cobro conserva su snapshot histórico."
       preventClose={submitting}
+      hasUnsavedChanges={rate.trim().length > 0}
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         <Alert variant="info" className="text-xs">
@@ -295,9 +296,7 @@ export function ExchangeRateModal({
         <FormError message={error} />
 
         <div className="flex flex-wrap justify-end gap-2 border-t border-[var(--border-subtle)] pt-4">
-          <Button type="button" variant="outline" onClick={onClose} disabled={submitting}>
-            Cancelar
-          </Button>
+          <ModalCancelButton disabled={submitting}>Cancelar</ModalCancelButton>
           <Button type="submit" disabled={!formValid || submitting}>
             <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
             {submitting ? 'Registrando…' : 'Actualizar tipo de cambio'}

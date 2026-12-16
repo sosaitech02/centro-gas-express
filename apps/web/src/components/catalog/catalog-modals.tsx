@@ -7,7 +7,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { ModalDialog } from '@/components/ui/modal-dialog';
+import { ModalCancelButton, ModalDialog } from '@/components/ui/modal-dialog';
 import { catalogApi } from '@/lib/api/client';
 import { getHumanErrorMessage, isAbortError } from '@/lib/api/error-messages';
 import type {
@@ -349,27 +349,73 @@ export function ProductModal({
   const [isActive, setIsActive] = React.useState(true);
   const [submitting, setSubmitting] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [initialSnapshot, setInitialSnapshot] = React.useState('');
   const wasOpenRef = React.useRef(false);
 
   React.useEffect(() => {
     if (!open) {
       wasOpenRef.current = false;
+      setInitialSnapshot('');
       return;
     }
     if (wasOpenRef.current) return;
     wasOpenRef.current = true;
+    const nextDraft = {
+      sku: product?.sku ?? '',
+      name: product?.name ?? '',
+      categoryId: product?.category.id ?? categories[0]?.id ?? '',
+      brandId: product?.brand?.id ?? '',
+      sizeId: product?.size?.id ?? '',
+      colorOverride: product?.colorOverride ?? '',
+      isCommissionable: product?.isCommissionable ?? false,
+      tracksEmptyReturn: product?.tracksEmptyReturn ?? false,
+      consumesMotoCapacity: product?.consumesMotoCapacity ?? false,
+      isActive: product?.isActive ?? true,
+    };
     setError(null);
-    setSku(product?.sku ?? '');
-    setName(product?.name ?? '');
-    setCategoryId(product?.category.id ?? categories[0]?.id ?? '');
-    setBrandId(product?.brand?.id ?? '');
-    setSizeId(product?.size?.id ?? '');
-    setColorOverride(product?.colorOverride ?? '');
-    setIsCommissionable(product?.isCommissionable ?? false);
-    setTracksEmptyReturn(product?.tracksEmptyReturn ?? false);
-    setConsumesMotoCapacity(product?.consumesMotoCapacity ?? false);
-    setIsActive(product?.isActive ?? true);
+    setSku(nextDraft.sku);
+    setName(nextDraft.name);
+    setCategoryId(nextDraft.categoryId);
+    setBrandId(nextDraft.brandId);
+    setSizeId(nextDraft.sizeId);
+    setColorOverride(nextDraft.colorOverride);
+    setIsCommissionable(nextDraft.isCommissionable);
+    setTracksEmptyReturn(nextDraft.tracksEmptyReturn);
+    setConsumesMotoCapacity(nextDraft.consumesMotoCapacity);
+    setIsActive(nextDraft.isActive);
+    setInitialSnapshot(JSON.stringify(nextDraft));
   }, [open, product, categories]);
+
+  const hasUnsavedChanges = React.useMemo(() => {
+    if (!open || !initialSnapshot) return false;
+    return (
+      JSON.stringify({
+        sku,
+        name,
+        categoryId,
+        brandId,
+        sizeId,
+        colorOverride,
+        isCommissionable,
+        tracksEmptyReturn,
+        consumesMotoCapacity,
+        isActive,
+      }) !== initialSnapshot
+    );
+  }, [
+    open,
+    initialSnapshot,
+    sku,
+    name,
+    categoryId,
+    brandId,
+    sizeId,
+    colorOverride,
+    isCommissionable,
+    tracksEmptyReturn,
+    consumesMotoCapacity,
+    isActive,
+  ]);
 
   const valid =
     Boolean(establishmentId) &&
@@ -422,6 +468,7 @@ export function ProductModal({
       description="Categoría, marca y tamaño deben pertenecer al mismo establecimiento."
       size="lg"
       preventClose={submitting}
+      hasUnsavedChanges={hasUnsavedChanges}
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         <div className="grid gap-3 sm:grid-cols-2">
@@ -553,9 +600,7 @@ export function ProductModal({
         <FormError message={error} />
 
         <div className="flex flex-wrap justify-end gap-2 border-t border-[var(--border-subtle)] pt-4">
-          <Button type="button" variant="outline" onClick={onClose} disabled={submitting}>
-            Cancelar
-          </Button>
+          <ModalCancelButton disabled={submitting}>Cancelar</ModalCancelButton>
           <Button type="submit" disabled={!valid || submitting}>
             <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
             {submitting ? 'Guardando…' : 'Guardar producto'}
@@ -675,6 +720,7 @@ export function PriceModal({
       description="Cada modalidad conserva su historial. Fijar un precio cierra la vigencia anterior de esa modalidad."
       size="lg"
       preventClose={submitting}
+      hasUnsavedChanges={price.trim().length > 0}
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
@@ -805,9 +851,7 @@ export function PriceModal({
         </div>
 
         <div className="flex flex-wrap justify-end gap-2 border-t border-[var(--border-subtle)] pt-4">
-          <Button type="button" variant="outline" onClick={onClose} disabled={submitting}>
-            Cerrar
-          </Button>
+          <ModalCancelButton disabled={submitting}>Cerrar</ModalCancelButton>
         </div>
       </form>
     </ModalDialog>

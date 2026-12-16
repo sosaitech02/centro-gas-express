@@ -12,7 +12,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { ModalDialog } from '@/components/ui/modal-dialog';
+import { ModalCancelButton, ModalDialog } from '@/components/ui/modal-dialog';
 import {
   createClientIdempotencyKey,
   locationsApi,
@@ -92,37 +92,114 @@ export function LocationFormModal({
 
   const [submitting, setSubmitting] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [initialSnapshot, setInitialSnapshot] = React.useState('');
   const idempotencyKeyRef = React.useRef<string | null>(null);
 
+  const serializeLocationDraft = React.useCallback(
+    (draft: {
+      neighborhoodId: string;
+      primaryAddress: string;
+      additionalReferences: string;
+      latitude: string;
+      longitude: string;
+      contactName: string;
+      contactPhone: string;
+      contactRole: string;
+      status: 'ACTIVE' | 'INACTIVE';
+    }) => JSON.stringify(draft),
+    [],
+  );
+
   React.useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setInitialSnapshot('');
+      return;
+    }
     setError(null);
     setDuplicateCandidates([]);
     setConfirmDuplicate(false);
     idempotencyKeyRef.current = createClientIdempotencyKey('loc-create');
 
     if (location) {
-      setNeighborhoodId(location.neighborhoodId ?? '');
-      setPrimaryAddress(location.primaryAddress);
-      setAdditionalReferences(location.additionalReferences ?? '');
-      setLatitude(location.latitude ?? '');
-      setLongitude(location.longitude ?? '');
-      setContactName(location.contactName ?? '');
-      setContactPhone(location.contactPhone ?? '');
-      setContactRole(location.contactRole ?? '');
-      setStatus(location.status === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE');
+      const nextDraft = {
+        neighborhoodId: location.neighborhoodId ?? '',
+        primaryAddress: location.primaryAddress,
+        additionalReferences: location.additionalReferences ?? '',
+        latitude: location.latitude ?? '',
+        longitude: location.longitude ?? '',
+        contactName: location.contactName ?? '',
+        contactPhone: location.contactPhone ?? '',
+        contactRole: location.contactRole ?? '',
+        status: (location.status === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE') as
+          | 'ACTIVE'
+          | 'INACTIVE',
+      };
+      setNeighborhoodId(nextDraft.neighborhoodId);
+      setPrimaryAddress(nextDraft.primaryAddress);
+      setAdditionalReferences(nextDraft.additionalReferences);
+      setLatitude(nextDraft.latitude);
+      setLongitude(nextDraft.longitude);
+      setContactName(nextDraft.contactName);
+      setContactPhone(nextDraft.contactPhone);
+      setContactRole(nextDraft.contactRole);
+      setStatus(nextDraft.status);
+      setInitialSnapshot(serializeLocationDraft(nextDraft));
     } else {
-      setNeighborhoodId(prefill?.neighborhoodId ?? '');
-      setPrimaryAddress(prefill?.primaryAddress ?? '');
-      setAdditionalReferences(prefill?.additionalReferences ?? '');
+      const nextDraft = {
+        neighborhoodId: prefill?.neighborhoodId ?? '',
+        primaryAddress: prefill?.primaryAddress ?? '',
+        additionalReferences: prefill?.additionalReferences ?? '',
+        latitude: '',
+        longitude: '',
+        contactName: '',
+        contactPhone: '',
+        contactRole: '',
+        status: 'ACTIVE' as const,
+      };
+      setNeighborhoodId(nextDraft.neighborhoodId);
+      setPrimaryAddress(nextDraft.primaryAddress);
+      setAdditionalReferences(nextDraft.additionalReferences);
       setLatitude('');
       setLongitude('');
       setContactName('');
       setContactPhone('');
       setContactRole('');
       setStatus('ACTIVE');
+      setInitialSnapshot(serializeLocationDraft(nextDraft));
     }
-  }, [open, location, prefill]);
+  }, [open, location, prefill, serializeLocationDraft]);
+
+  const hasUnsavedChanges = React.useMemo(() => {
+    if (!open || !initialSnapshot) return false;
+    if (duplicateCandidates.length > 0) return true;
+    return (
+      serializeLocationDraft({
+        neighborhoodId,
+        primaryAddress,
+        additionalReferences,
+        latitude,
+        longitude,
+        contactName,
+        contactPhone,
+        contactRole,
+        status,
+      }) !== initialSnapshot
+    );
+  }, [
+    open,
+    initialSnapshot,
+    duplicateCandidates.length,
+    neighborhoodId,
+    primaryAddress,
+    additionalReferences,
+    latitude,
+    longitude,
+    contactName,
+    contactPhone,
+    contactRole,
+    status,
+    serializeLocationDraft,
+  ]);
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -213,9 +290,10 @@ export function LocationFormModal({
       open={open}
       onClose={onClose}
       title={isEdit ? `Editar ubicación · ${location.locationCode}` : 'Registrar nueva ubicación'}
-      description="Conserva siempre separadas la dirección principal y las referencias adicionales (RNF-DAT-01)."
+      description="Conserva siempre separadas la dirección principal y las referencias adicionales."
       size="lg"
       preventClose={submitting}
+      hasUnsavedChanges={hasUnsavedChanges}
     >
       <form onSubmit={handleSubmit} className="space-y-4" noValidate>
         {error ? (
@@ -235,7 +313,7 @@ export function LocationFormModal({
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
               <div className="space-y-1">
                 <p className="font-semibold">
-                  POSIBLE_DUPLICADO detectado — Confirmación manual obligatoria
+                  Posible duplicado detectado — Confirmación manual obligatoria
                 </p>
                 <p>
                   Se encontraron ubicaciones muy similares en el establecimiento. El sistema nunca fusiona ni reemplaza automáticamente; revisa las coincidencias:
@@ -437,14 +515,7 @@ export function LocationFormModal({
         ) : null}
 
         <div className="flex flex-wrap justify-end gap-2 border-t border-[var(--border-subtle)] pt-4">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={onClose}
-            disabled={submitting}
-          >
-            Cancelar
-          </Button>
+          <ModalCancelButton disabled={submitting}>Cancelar</ModalCancelButton>
           <Button type="submit" disabled={submitting}>
             {submitting
               ? 'Guardando...'
@@ -487,24 +558,53 @@ export function NeighborhoodFormModal({
   const [isActive, setIsActive] = React.useState(true);
   const [submitting, setSubmitting] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [initialSnapshot, setInitialSnapshot] = React.useState('');
   const idempotencyKeyRef = React.useRef<string | null>(null);
 
   React.useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setInitialSnapshot('');
+      return;
+    }
     setError(null);
     idempotencyKeyRef.current = createClientIdempotencyKey('nb-create');
     if (neighborhood) {
+      const nextAliases = neighborhood.aliases.join(', ');
       setName(neighborhood.name);
       setMunicipality(neighborhood.municipality);
-      setAliasesText(neighborhood.aliases.join(', '));
+      setAliasesText(nextAliases);
       setIsActive(neighborhood.isActive);
+      setInitialSnapshot(
+        JSON.stringify({
+          name: neighborhood.name,
+          municipality: neighborhood.municipality,
+          aliasesText: nextAliases,
+          isActive: neighborhood.isActive,
+        }),
+      );
     } else {
       setName('');
       setMunicipality('León');
       setAliasesText('');
       setIsActive(true);
+      setInitialSnapshot(
+        JSON.stringify({
+          name: '',
+          municipality: 'León',
+          aliasesText: '',
+          isActive: true,
+        }),
+      );
     }
   }, [open, neighborhood]);
+
+  const hasUnsavedChanges = React.useMemo(() => {
+    if (!open || !initialSnapshot) return false;
+    return (
+      JSON.stringify({ name, municipality, aliasesText, isActive }) !==
+      initialSnapshot
+    );
+  }, [open, initialSnapshot, name, municipality, aliasesText, isActive]);
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -567,6 +667,7 @@ export function NeighborhoodFormModal({
       description="Catálogo normalizado por establecimiento. Los alias ayudan a encontrar variantes locales de nombre."
       size="md"
       preventClose={submitting}
+      hasUnsavedChanges={hasUnsavedChanges}
     >
       <form onSubmit={handleSubmit} className="space-y-4" noValidate>
         {error ? (
@@ -627,14 +728,7 @@ export function NeighborhoodFormModal({
         ) : null}
 
         <div className="flex justify-end gap-2 border-t border-[var(--border-subtle)] pt-4">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={onClose}
-            disabled={submitting}
-          >
-            Cancelar
-          </Button>
+          <ModalCancelButton disabled={submitting}>Cancelar</ModalCancelButton>
           <Button type="submit" disabled={submitting}>
             {submitting
               ? 'Guardando...'
@@ -675,17 +769,38 @@ export function MergeLocationsModal({
   const [confirmed, setConfirmed] = React.useState(false);
   const [submitting, setSubmitting] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [initialSnapshot, setInitialSnapshot] = React.useState('');
   const idempotencyKeyRef = React.useRef<string | null>(null);
 
   React.useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setInitialSnapshot('');
+      return;
+    }
+    const nextSourceId = initialSourceId ?? '';
     setError(null);
-    setSourceId(initialSourceId ?? '');
+    setSourceId(nextSourceId);
     setTargetId('');
     setReason('');
     setConfirmed(false);
     idempotencyKeyRef.current = createClientIdempotencyKey('loc-merge');
+    setInitialSnapshot(
+      JSON.stringify({
+        sourceId: nextSourceId,
+        targetId: '',
+        reason: '',
+        confirmed: false,
+      }),
+    );
   }, [open, initialSourceId]);
+
+  const hasUnsavedChanges = React.useMemo(() => {
+    if (!open || !initialSnapshot) return false;
+    return (
+      JSON.stringify({ sourceId, targetId, reason, confirmed }) !==
+      initialSnapshot
+    );
+  }, [open, initialSnapshot, sourceId, targetId, reason, confirmed]);
 
   const sourceLoc = activeLocations.find((l) => l.id === sourceId) ?? null;
   const targetLoc = activeLocations.find((l) => l.id === targetId) ?? null;
@@ -740,16 +855,17 @@ export function MergeLocationsModal({
       open={open}
       onClose={onClose}
       title="Fusionar ubicaciones duplicadas"
-      description="Operación exclusiva de Administrador General. Traslada vínculos N:M hacia el destino y marca el origen como MERGED sin borrado físico."
+      description="Operación exclusiva de Administrador General. Traslada las asociaciones de clientes hacia el destino y marca el origen como Fusionada sin eliminar registros."
       size="lg"
       preventClose={submitting}
+      hasUnsavedChanges={hasUnsavedChanges}
     >
       <form onSubmit={handleSubmit} className="space-y-4" noValidate>
         <Alert variant="danger" className="text-xs">
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           <span>
             <strong>Acción irreversible:</strong> La ubicación origen pasará a estado{' '}
-            <strong>FUSIONADA (MERGED)</strong> apuntando al destino, conservando historial y auditoría sin eliminar filas físicas.
+            <strong>Fusionada</strong> apuntando al destino, conservando todo el historial y la auditoría sin eliminar registros.
           </span>
         </Alert>
 
@@ -812,7 +928,7 @@ export function MergeLocationsModal({
           >
             <div className="rounded-md border border-[var(--status-danger-border)] bg-[var(--card)] p-3 text-xs">
               <div className="mb-1.5 flex items-center justify-between gap-2">
-                <Badge variant="danger">Origen → MERGED</Badge>
+                <Badge variant="danger">Origen → Fusionada</Badge>
                 <span className="cge-num font-semibold">
                   {sourceLoc?.locationCode ?? '—'}
                 </span>
@@ -847,7 +963,7 @@ export function MergeLocationsModal({
 
             <div className="rounded-md border border-[var(--status-success-border)] bg-[var(--card)] p-3 text-xs">
               <div className="mb-1.5 flex items-center justify-between gap-2">
-                <Badge variant="success">Destino → ACTIVA</Badge>
+                <Badge variant="success">Destino → Activa</Badge>
                 <span className="cge-num font-semibold">
                   {targetLoc?.locationCode ?? '—'}
                 </span>
@@ -907,15 +1023,9 @@ export function MergeLocationsModal({
         </label>
 
         <div className="flex flex-wrap justify-end gap-2 border-t border-[var(--border-subtle)] pt-4">
-          <Button
-            type="button"
-            variant="outline"
-            autoFocus
-            onClick={onClose}
-            disabled={submitting}
-          >
+          <ModalCancelButton autoFocus disabled={submitting}>
             Cancelar
-          </Button>
+          </ModalCancelButton>
           <Button type="submit" variant="critical" disabled={submitting}>
             <GitMerge className="h-4 w-4" aria-hidden="true" />
             <span>{submitting ? 'Fusionando...' : 'Ejecutar fusión irreversible'}</span>

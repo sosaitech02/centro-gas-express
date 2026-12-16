@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 
 const SCREENSHOT_DIR = process.env.E2E_1A3_SCREENSHOT_DIR ?? '';
+const API_BASE_URL = process.env.E2E_API_URL ?? 'http://localhost:3001/api/v1';
 
 async function maybeScreenshot(page: Page, filename: string): Promise<void> {
   if (!SCREENSHOT_DIR) return;
@@ -443,16 +444,16 @@ test.describe('Ola 1A.3 — Gestión de Usuarios (/users) y Auditoría (/audit) 
 
     // Sanity check: sin el access token en memoria, una lectura cruda al API responde 401
     // (la autorización de lecturas no depende de cookies).
-    const rawStatuses = await page.evaluate(async () => {
+    const rawStatuses = await page.evaluate(async (apiBase: string) => {
       const read = async (url: string) => {
         const res = await fetch(url, { credentials: 'include' });
         return res.status;
       };
       return Promise.all([
-        read('http://localhost:3001/api/v1/users?page=1&limit=5'),
-        read('http://localhost:3001/api/v1/audit/logs?page=1&limit=5'),
+        read(`${apiBase}/users?page=1&limit=5`),
+        read(`${apiBase}/audit/logs?page=1&limit=5`),
       ]);
-    });
+    }, API_BASE_URL);
     expect(rawStatuses).toEqual([401, 401]);
 
     // Solo las dos primeras lecturas del cliente reciben 401; los reintentos van al API real.

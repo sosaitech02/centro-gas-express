@@ -16,7 +16,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { ModalDialog } from '@/components/ui/modal-dialog';
+import { ModalCancelButton, ModalDialog } from '@/components/ui/modal-dialog';
 import {
   createClientIdempotencyKey,
   customersApi,
@@ -113,17 +113,46 @@ export function CustomerFormModal({
   const [loadingLocations, setLoadingLocations] = React.useState(false);
   const [submitting, setSubmitting] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [initialSnapshot, setInitialSnapshot] = React.useState('');
   const idempotencyKeyRef = React.useRef<string | null>(null);
 
+  const serializeDraft = React.useCallback(
+    (
+      nextName: string,
+      nextNotes: string,
+      nextPhones: PhoneDraftRow[],
+      nextLinks: LocationLinkDraftRow[],
+    ) =>
+      JSON.stringify({
+        fullName: nextName,
+        notes: nextNotes,
+        phones: nextPhones.map((p) => ({
+          rawPhone: p.rawPhone,
+          phoneType: p.phoneType,
+          isPrimary: p.isPrimary,
+        })),
+        links: nextLinks.map((l) => ({
+          locationId: l.locationId,
+          roleInLocation: l.roleInLocation,
+          operationalAlias: l.operationalAlias,
+          isPrimary: l.isPrimary,
+        })),
+      }),
+    [],
+  );
+
   React.useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setInitialSnapshot('');
+      return;
+    }
     setError(null);
     idempotencyKeyRef.current = createClientIdempotencyKey('cust-create');
 
     if (customer) {
-      setFullName(customer.fullName);
-      setNotes(customer.notes ?? '');
-      setPhones(
+      const nextName = customer.fullName;
+      const nextNotes = customer.notes ?? '';
+      const nextPhones: PhoneDraftRow[] =
         customer.phones.length > 0
           ? customer.phones.map((p, i) => ({
               localId: p.id || `p-${i}`,
@@ -138,33 +167,42 @@ export function CustomerFormModal({
                 phoneType: 'MOBILE',
                 isPrimary: true,
               },
-            ],
-      );
-      setLinks(
-        customer.locations
-          .filter((l) => l.locationStatus === 'ACTIVE')
-          .map((l, i) => ({
-            localId: l.linkId || `l-${i}`,
-            locationId: l.locationId,
-            roleInLocation: l.roleInLocation,
-            operationalAlias: l.operationalAlias ?? '',
-            isPrimary: l.isPrimary,
-          })),
-      );
+            ];
+      const nextLinks: LocationLinkDraftRow[] = customer.locations
+        .filter((l) => l.locationStatus === 'ACTIVE')
+        .map((l, i) => ({
+          localId: l.linkId || `l-${i}`,
+          locationId: l.locationId,
+          roleInLocation: l.roleInLocation,
+          operationalAlias: l.operationalAlias ?? '',
+          isPrimary: l.isPrimary,
+        }));
+      setFullName(nextName);
+      setNotes(nextNotes);
+      setPhones(nextPhones);
+      setLinks(nextLinks);
+      setInitialSnapshot(serializeDraft(nextName, nextNotes, nextPhones, nextLinks));
     } else {
-      setFullName('');
-      setNotes('');
-      setPhones([
+      const nextPhones: PhoneDraftRow[] = [
         {
           localId: 'p-init',
           rawPhone: '',
           phoneType: 'MOBILE',
           isPrimary: true,
         },
-      ]);
+      ];
+      setFullName('');
+      setNotes('');
+      setPhones(nextPhones);
       setLinks([]);
+      setInitialSnapshot(serializeDraft('', '', nextPhones, []));
     }
-  }, [open, customer]);
+  }, [open, customer, serializeDraft]);
+
+  const hasUnsavedChanges = React.useMemo(() => {
+    if (!open || !initialSnapshot) return false;
+    return serializeDraft(fullName, notes, phones, links) !== initialSnapshot;
+  }, [open, initialSnapshot, fullName, notes, phones, links, serializeDraft]);
 
   React.useEffect(() => {
     if (!open || !establishmentId) return;
@@ -362,9 +400,10 @@ export function CustomerFormModal({
       open={open}
       onClose={onClose}
       title={isEdit ? `Editar cliente · ${customer.customerCode}` : 'Registrar nuevo cliente'}
-      description="Administra los datos, múltiples teléfonos (8 dígitos NI) y domicilios asociados N:M dentro de este establecimiento."
+      description="Administra los datos de contacto, teléfonos y domicilios asociados dentro de este establecimiento."
       size="lg"
       preventClose={submitting}
+      hasUnsavedChanges={hasUnsavedChanges}
     >
       <form onSubmit={handleSubmit} className="space-y-5" noValidate>
         {error ? (
@@ -512,12 +551,12 @@ export function CustomerFormModal({
           </div>
         </fieldset>
 
-        {/* Asociaciones N:M de ubicaciones */}
+        {/* Asociaciones de ubicaciones */}
         <fieldset className="space-y-3 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <legend className="flex items-center gap-1.5 text-sm font-semibold text-[var(--foreground)]">
               <MapPin className="h-4 w-4 text-[var(--primary)]" aria-hidden="true" />
-              Ubicaciones asociadas (relación N:M)
+              Ubicaciones asociadas
             </legend>
             <Button
               type="button"
@@ -656,14 +695,7 @@ export function CustomerFormModal({
         </fieldset>
 
         <div className="flex flex-wrap justify-end gap-2 border-t border-[var(--border-subtle)] pt-4">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={onClose}
-            disabled={submitting}
-          >
-            Cancelar
-          </Button>
+          <ModalCancelButton disabled={submitting}>Cancelar</ModalCancelButton>
           <Button type="submit" disabled={submitting}>
             {submitting
               ? 'Guardando...'
@@ -721,7 +753,7 @@ export function CustomerDetailModal({
       open={open}
       onClose={onClose}
       title={detail ? `${detail.fullName} · ${detail.customerCode}` : 'Detalle de cliente'}
-      description="Teléfonos registrados, domicilios vinculados (dirección principal y referencias separadas) e historial operativo."
+      description="Teléfonos registrados, domicilios asociados (dirección principal y referencias separadas) e historial operativo."
       size="lg"
     >
       {loading ? (

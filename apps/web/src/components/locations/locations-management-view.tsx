@@ -79,9 +79,9 @@ function matchLevelBadge(level: LocationMatchLevel) {
     case 'SUGERIDA':
       return <Badge variant="info">SUGERIDA</Badge>;
     case 'POSIBLE_DUPLICADO':
-      return <Badge variant="warning">POSIBLE_DUPLICADO</Badge>;
+      return <Badge variant="warning">Posible duplicado</Badge>;
     case 'SIN_COINCIDENCIA':
-      return <Badge variant="neutral">SIN_COINCIDENCIA</Badge>;
+      return <Badge variant="neutral">Sin coincidencia</Badge>;
   }
 }
 
@@ -292,7 +292,7 @@ export function LocationsManagementView() {
     setMergeOpen(false);
     setMergeSourceId(null);
     setSuccessNotice(
-      `Fusión completada: ${result.sourceLocation.locationCode} fue marcada MERGED hacia ${result.targetLocation.locationCode} (${result.transferredLinksCount} vínculo(s) trasladados, ${result.deduplicatedLinksCount} deduplicados).`,
+      `Fusión completada: ${result.sourceLocation.locationCode} fue marcada como Fusionada hacia ${result.targetLocation.locationCode} (${result.transferredLinksCount} asociación(es) trasladadas, ${result.deduplicatedLinksCount} ya existentes).`,
     );
     setRefreshTick((n) => n + 1);
   }
@@ -310,7 +310,7 @@ export function LocationsManagementView() {
             <strong className="font-semibold text-[var(--foreground)]">
               {activeEstablishment?.name ?? 'Centro Gas Express Sutiaba'}
             </strong>{' '}
-            · Dirección principal y referencias separadas con detección asistida (PROP-OQ-006).
+            · Dirección principal y referencias separadas con detección asistida de coincidencias.
           </p>
         </div>
 
@@ -524,7 +524,7 @@ export function LocationsManagementView() {
                       Dirección principal y referencias
                     </th>
                     <th scope="col" className="px-4 py-3">
-                      Clientes vinculados
+                      Clientes asociados
                     </th>
                     <th scope="col" className="px-4 py-3">
                       Estado / Trazabilidad
@@ -1097,7 +1097,7 @@ export function LocationsManagementView() {
                             {nb.name}
                           </p>
                           <p className="text-xs text-[var(--muted-foreground)]">
-                            {nb.municipality} · clave: {nb.normalizedName}
+                            {nb.municipality}
                           </p>
                         </th>
                         <td className="px-4 py-3">

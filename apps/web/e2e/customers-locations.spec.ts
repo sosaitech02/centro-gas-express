@@ -106,7 +106,7 @@ test.describe('Ola 2A — SCR-07 Clientes y SCR-08 Ubicaciones (PROP-OQ-006)', (
     await dupDialog.getByRole('button', { name: 'Crear ubicación' }).click();
 
     await expect(dupDialog.getByTestId('possible-duplicate-alert')).toBeVisible();
-    await expect(dupDialog.getByText(/POSIBLE_DUPLICADO detectado/i)).toBeVisible();
+    await expect(dupDialog.getByText(/Posible duplicado detectado/i)).toBeVisible();
     await dupDialog.getByRole('checkbox').check();
     await dupDialog.getByRole('button', { name: 'Confirmar y crear ubicación' }).click();
     await expect(page.getByRole('table').getByText(locPrimaryCardinalDup)).toBeVisible();
@@ -322,5 +322,108 @@ test.describe('Ola 2A — SCR-07 Clientes y SCR-08 Ubicaciones (PROP-OQ-006)', (
     await page.goto('/locations');
     await expect(page).toHaveURL(/\/driver$/);
     await expect(page.locator('#cge-backoffice-sidebar')).toHaveCount(0);
+  });
+
+  test('5. Blindaje global de ModalDialog (sin cierre en backdrop + cambios sin guardar) y copy operativo limpio', async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    const consoleErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginAs(page, 'admin.sutiaba', 'CgeAdmin2026!');
+    await expect(page).toHaveURL(/\/dashboard$/);
+
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') {
+        consoleErrors.push(msg.text());
+      }
+    });
+
+    const sidebar = page.locator('#cge-backoffice-sidebar');
+
+    // A) /customers: copy operativo sin jerga técnica + protección de modal
+    await sidebar.getByRole('link', { name: /Clientes/ }).click();
+    await expect(page).toHaveURL(/\/customers$/);
+    await expect(
+      page.getByRole('columnheader', { name: /Ubicaciones asociadas/i }),
+    ).toBeVisible();
+    const customersBody = await page.locator('main').innerText();
+    expect(customersBody).not.toMatch(/PROP-OQ-|RNF-|DEC-|N:M|\bMERGED\b|tracksEmptyReturn/);
+
+    // 1) Sin cambios: Cancelar cierra de inmediato sin confirmación
+    await page.getByRole('button', { name: 'Nuevo cliente' }).click();
+    const cleanDialog = page.locator('dialog[open]');
+    await expect(cleanDialog).toBeVisible();
+    await cleanDialog.getByRole('button', { name: 'Cancelar' }).click();
+    await expect(page.locator('dialog[open]')).toHaveCount(0);
+
+    // 2) Con datos escritos: clic en backdrop NO cierra y conserva el texto
+    await page.getByRole('button', { name: 'Nuevo cliente' }).click();
+    const custDialog = page.locator('dialog[open]');
+    const draftName = 'Cliente Borrador Protegido';
+    await custDialog.getByLabel(/Nombre completo/).fill(draftName);
+    await page.mouse.click(12, 12);
+    await expect(custDialog).toBeVisible();
+    await expect(custDialog.getByLabel(/Nombre completo/)).toHaveValue(draftName);
+    await expect(custDialog.getByTestId('modal-unsaved-confirm')).toHaveCount(0);
+
+    // 3) Clic en X con cambios muestra confirmación y "Seguir editando" conserva el formulario
+    await custDialog.getByRole('button', { name: 'Cerrar ventana' }).click();
+    const confirmBar = custDialog.getByTestId('modal-unsaved-confirm');
+    await expect(confirmBar).toBeVisible();
+    await expect(confirmBar).toContainText(
+      'Tienes cambios sin guardar. ¿Deseas salir y descartarlos?',
+    );
+    const keepBtn = confirmBar.getByRole('button', { name: 'Seguir editando' });
+    await expect(keepBtn).toBeFocused();
+    await keepBtn.click();
+    await expect(confirmBar).toHaveCount(0);
+    await expect(custDialog).toBeVisible();
+    await expect(custDialog.getByLabel(/Nombre completo/)).toHaveValue(draftName);
+
+    // 4) Escape repetido con cambios tampoco descarta silenciosamente
+    await page.keyboard.press('Escape');
+    await expect(confirmBar).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(custDialog).toBeVisible();
+    await expect(custDialog.getByLabel(/Nombre completo/)).toHaveValue(draftName);
+
+    // 5) "Descartar y salir" cierra limpiamente
+    await confirmBar.getByRole('button', { name: 'Descartar y salir' }).click();
+    await expect(page.locator('dialog[open]')).toHaveCount(0);
+
+    // B) /locations: copy operativo limpio + backdrop y confirmación en Nueva ubicación
+    await sidebar.getByRole('link', { name: /Ubicaciones/ }).click();
+    await expect(page).toHaveURL(/\/locations$/);
+    const locationsBody = await page.locator('main').innerText();
+    expect(locationsBody).not.toMatch(/PROP-OQ-|RNF-|DEC-|N:M|\bMERGED\b|tracksEmptyReturn/);
+
+    await page.getByRole('button', { name: 'Nueva ubicación' }).click();
+    const locDialog = page.locator('dialog[open]');
+    const locDialogText = await locDialog.innerText();
+    expect(locDialogText).not.toMatch(/RNF-|PROP-OQ-|N:M|\bMERGED\b/);
+    const draftAddress = 'De la esquina del mercado 1 cuadra al norte';
+    await locDialog.getByLabel(/Dirección principal/).fill(draftAddress);
+    await page.mouse.click(12, 12);
+    await expect(locDialog).toBeVisible();
+    await expect(locDialog.getByLabel(/Dirección principal/)).toHaveValue(draftAddress);
+
+    await locDialog.getByRole('button', { name: 'Cancelar' }).click();
+    await expect(locDialog.getByTestId('modal-unsaved-confirm')).toBeVisible();
+    await locDialog.getByRole('button', { name: 'Descartar y salir' }).click();
+    await expect(page.locator('dialog[open]')).toHaveCount(0);
+
+    // Verificar modal de Fusión sin jerga técnica (N:M / MERGED)
+    await page.getByRole('button', { name: 'Fusionar ubicaciones' }).click();
+    const mergeDialog = page.locator('dialog[open]');
+    const mergeText = await mergeDialog.innerText();
+    expect(mergeText).not.toMatch(/PROP-OQ-|RNF-|N:M|\bMERGED\b/);
+    await mergeDialog.getByRole('button', { name: 'Cancelar' }).click();
+    await expect(page.locator('dialog[open]')).toHaveCount(0);
+
+    expect(pageErrors).toEqual([]);
+    expect(consoleErrors).toEqual([]);
   });
 });

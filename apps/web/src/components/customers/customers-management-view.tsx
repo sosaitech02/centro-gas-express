@@ -172,11 +172,11 @@ export function CustomersManagementView() {
             Directorio de Clientes
           </h1>
           <p className="mt-1 text-sm text-[var(--text-secondary)]">
-            Cartera aislada de{' '}
+            Directorio de clientes, teléfonos y domicilios asociados de{' '}
             <strong className="font-semibold text-[var(--foreground)]">
               {activeEstablishment?.name ?? 'Centro Gas Express Sutiaba'}
-            </strong>{' '}
-            · Relación N:M con ubicaciones físicas y detección de teléfonos compartidos.
+            </strong>
+            .
           </p>
         </div>
 
@@ -337,7 +337,7 @@ export function CustomersManagementView() {
                   Teléfonos
                 </th>
                 <th scope="col" className="px-4 py-3">
-                  Ubicaciones (N:M)
+                  Ubicaciones asociadas
                 </th>
                 <th scope="col" className="px-4 py-3">
                   Estado
