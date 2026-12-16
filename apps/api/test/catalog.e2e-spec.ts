@@ -375,6 +375,33 @@ describe('Ola 1B.1 — Catalog maestro aislado por establecimiento (PostgreSQL r
     }
   });
 
+  it('7b. Rechaza EXCHANGE en producto con tracksEmptyReturn = false', async () => {
+    const created = await asAdmin('post', '/api/v1/catalog/products')
+      .send({
+        sku: `SKU-NOEMPTY-${RUN}`,
+        name: `Producto sin retorno ${RUN}`,
+        categoryId,
+        tracksEmptyReturn: false,
+      })
+      .expect(201);
+    const noEmptyId = created.body.data.id;
+    createdProductIds.push(noEmptyId);
+
+    await asAdmin('post', `/api/v1/catalog/products/${noEmptyId}/prices`)
+      .send({ saleMode: SaleMode.EXCHANGE, unitPriceNio: '100.00' })
+      .expect(400);
+    expect(
+      await prisma.productPrice.count({
+        where: { productId: noEmptyId, saleMode: SaleMode.EXCHANGE },
+      }),
+    ).toBe(0);
+
+    const full = await asAdmin('post', `/api/v1/catalog/products/${noEmptyId}/prices`)
+      .send({ saleMode: SaleMode.FULL_SALE, unitPriceNio: '100.00' })
+      .expect(201);
+    expect(full.body.data.saleMode).toBe(SaleMode.FULL_SALE);
+  });
+
   it('8. Baja/reactivación lógica y ausencia de borrado físico', async () => {
     const off = await asAdmin('patch', `/api/v1/catalog/products/${productId}/deactivate`).expect(200);
     expect(off.body.data.isActive).toBe(false);

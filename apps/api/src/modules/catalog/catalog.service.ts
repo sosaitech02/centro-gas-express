@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma, SaleMode } from '@prisma/client';
 import type { AuthenticatedUser } from '../../common/types/auth.types';
 import { parseExactDecimal } from '../../common/utils/decimal.util';
 import { PrismaService } from '../../infrastructure/prisma/prisma.service';
@@ -746,8 +746,18 @@ export class CatalogService {
 
           const current = await tx.product.findUniqueOrThrow({
             where: { id: productId },
-            select: { id: true, sku: true, name: true },
+            select: { id: true, sku: true, name: true, tracksEmptyReturn: true },
           });
+
+          // Coherencia EXCHANGE ↔ retorno de envase: no se puede fijar precio de
+          // intercambio en un producto que no rastrea el retorno del vacío.
+          if (dto.saleMode === SaleMode.EXCHANGE && !current.tracksEmptyReturn) {
+            throw new BadRequestException({
+              errorCode: 'EXCHANGE_REQUIRES_EMPTY_RETURN',
+              message:
+                'La modalidad EXCHANGE requiere que el producto tenga tracksEmptyReturn = true.',
+            });
+          }
 
           const active = await tx.productPrice.findFirst({
             where: {

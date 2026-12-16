@@ -41,6 +41,8 @@ describe('Ola 1B.1 — Organization Settings (PostgreSQL real aislado)', () => {
   let originalLogoAssetPath: string | null = null;
   let originalCommissionRuleId = '';
   let originalExchangeRateId = '';
+  let originalProbableThreshold = '';
+  let originalSuggestedThreshold = '';
 
   async function loginForToken(username: string, password: string): Promise<string> {
     const res = await request(app.getHttpServer())
@@ -89,6 +91,16 @@ describe('Ola 1B.1 — Organization Settings (PostgreSQL real aislado)', () => {
       })
     ).id;
 
+    const settings = await prisma.establishmentSetting.findUniqueOrThrow({
+      where: { establishmentId: sutiabaId },
+      select: {
+        locationProbableThreshold: true,
+        locationSuggestedThreshold: true,
+      },
+    });
+    originalProbableThreshold = settings.locationProbableThreshold.toFixed(4);
+    originalSuggestedThreshold = settings.locationSuggestedThreshold.toFixed(4);
+
     adminToken = await loginForToken('admin.sutiaba', 'CgeAdmin2026!');
     accountingToken = await loginForToken('contabilidad.sutiaba', 'CgeContab2026!');
     driverToken = await loginForToken('motorizado.sutiaba', 'CgeMoto2026!');
@@ -125,6 +137,15 @@ describe('Ola 1B.1 — Organization Settings (PostgreSQL real aislado)', () => {
           data: { effectiveTo: null },
         });
       }
+      if (originalProbableThreshold && originalSuggestedThreshold) {
+        await prisma.establishmentSetting.update({
+          where: { establishmentId: sutiabaId },
+          data: {
+            locationProbableThreshold: new Prisma.Decimal(originalProbableThreshold),
+            locationSuggestedThreshold: new Prisma.Decimal(originalSuggestedThreshold),
+          },
+        });
+      }
     }
     await app.close();
   });
@@ -140,13 +161,13 @@ describe('Ola 1B.1 — Organization Settings (PostgreSQL real aislado)', () => {
     }
   });
 
-  it('2. GET /settings expone valores reales y NO expone umbrales ni reparto', async () => {
+  it('2. GET /settings expone valores reales, umbrales y reparto aprobados (PROP-OQ-004/006)', async () => {
     const res = await asAdmin('get', '/api/v1/settings').expect(200);
     const body = res.body.data;
 
     const activeRule = await prisma.commissionRule.findFirstOrThrow({
       where: { establishmentId: sutiabaId, effectiveTo: null },
-      select: { rate: true },
+      select: { rate: true, splitPolicy: true, defaultTwoDriverWeights: true },
     });
     const activeRate = await prisma.exchangeRate.findFirstOrThrow({
       where: {
@@ -157,16 +178,46 @@ describe('Ola 1B.1 — Organization Settings (PostgreSQL real aislado)', () => {
       },
       select: { rate: true },
     });
+    const settings = await prisma.establishmentSetting.findUniqueOrThrow({
+      where: { establishmentId: sutiabaId },
+      select: {
+        locationProbableThreshold: true,
+        locationSuggestedThreshold: true,
+      },
+    });
 
     expect(body.establishment.code).toBe('CGE-SUTIABA');
     expect(body.general.defaultCurrency).toBe('NIO');
     expect(new Prisma.Decimal(body.commissionRule.rate).equals(activeRule.rate)).toBe(true);
     expect(new Prisma.Decimal(body.exchangeRate.rate).equals(activeRate.rate)).toBe(true);
 
-    const serialized = JSON.stringify(body);
-    expect(serialized).not.toContain('threshold');
-    expect(serialized).not.toContain('splitPolicy');
-    expect(serialized).not.toContain('defaultTwoDriverWeights');
+    // PROP-OQ-004: reparto expuesto como strings decimales exactos.
+    const dbWeights = activeRule.defaultTwoDriverWeights as {
+      PRINCIPAL: number;
+      SUPPORT: number;
+    };
+    expect(body.commissionRule.splitPolicy).toBe(activeRule.splitPolicy);
+    expect(body.commissionRule.defaultTwoDriverWeights).toEqual({
+      PRINCIPAL: new Prisma.Decimal(dbWeights.PRINCIPAL).toFixed(4),
+      SUPPORT: new Prisma.Decimal(dbWeights.SUPPORT).toFixed(4),
+    });
+
+    // PROP-OQ-006: solo las 2 columnas existentes en establishment_settings.
+    expect(
+      new Prisma.Decimal(body.general.locationProbableThreshold).equals(
+        settings.locationProbableThreshold,
+      ),
+    ).toBe(true);
+    expect(
+      new Prisma.Decimal(body.general.locationSuggestedThreshold).equals(
+        settings.locationSuggestedThreshold,
+      ),
+    ).toBe(true);
+    expect(
+      new Prisma.Decimal(body.general.locationSuggestedThreshold).lt(
+        new Prisma.Decimal(body.general.locationProbableThreshold),
+      ),
+    ).toBe(true);
   });
 
   it('3. ACCOUNTING puede leer /settings, /commission-rules y /exchange-rates', async () => {
@@ -190,16 +241,80 @@ describe('Ola 1B.1 — Organization Settings (PostgreSQL real aislado)', () => {
     expect(res.body.data).toBeUndefined();
   });
 
-  it('5. PATCH /settings/general permanece BLOQUEADO (umbrales OQ-006 sin decisión)', async () => {
-    await asAdmin('patch', '/api/v1/settings/general')
-      .send({ locationProbableThreshold: '0.9000' })
-      .expect(404);
+  it('5. PATCH /settings/general actualiza y valida los 2 umbrales (PROP-OQ-006)', async () => {
+    const res = await asAdmin('patch', '/api/v1/settings/general')
+      .send({
+        locationProbableThreshold: '0.9000',
+        locationSuggestedThreshold: '0.7000',
+      })
+      .expect(200);
+
+    expect(res.body.data.locationProbableThreshold).toBe('0.9000');
+    expect(res.body.data.locationSuggestedThreshold).toBe('0.7000');
+
+    const get = await asAdmin('get', '/api/v1/settings').expect(200);
+    expect(get.body.data.general.locationProbableThreshold).toBe('0.9000');
+    expect(get.body.data.general.locationSuggestedThreshold).toBe('0.7000');
+
+    const audit = await prisma.auditLog.findFirst({
+      where: {
+        module: 'organization-settings',
+        action: 'SETTINGS_UPDATED',
+        entityType: 'establishment',
+        entityId: sutiabaId,
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    expect(audit).not.toBeNull();
+    expect(audit?.afterData).toEqual(
+      expect.objectContaining({
+        locationProbableThreshold: '0.9000',
+        locationSuggestedThreshold: '0.7000',
+      }),
+    );
+  });
+
+  it('5b. Rechaza umbrales fuera de orden/rango y protege escritura (403)', async () => {
+    const invalidBodies = [
+      { locationSuggestedThreshold: '0.9500', locationProbableThreshold: '0.9000' },
+      { locationSuggestedThreshold: '0.0000', locationProbableThreshold: '0.9000' },
+      { locationSuggestedThreshold: '-0.1000', locationProbableThreshold: '0.9000' },
+      { locationProbableThreshold: '1.0001' },
+      { locationProbableThreshold: '0.90001' },
+      {},
+    ];
+    for (const body of invalidBodies) {
+      await asAdmin('patch', '/api/v1/settings/general').send(body).expect(400);
+    }
+
+    for (const token of [accountingToken, driverToken]) {
+      await request(app.getHttpServer())
+        .patch('/api/v1/settings/general')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ locationProbableThreshold: '0.9000' })
+        .expect(403);
+    }
   });
 
   it('6. Rechaza tasas de comisión inválidas y protege escritura para ACCOUNTING', async () => {
     for (const invalid of ['1.5', '-0.1', '0.12345', 'abc', 0.1]) {
       await asAdmin('post', '/api/v1/settings/commission-rules')
         .send({ rate: invalid })
+        .expect(400);
+    }
+
+    const invalidWeightBodies = [
+      {
+        splitPolicy: 'CUSTOM_WEIGHTS',
+        defaultTwoDriverWeights: { PRINCIPAL: '0.6000', SUPPORT: '0.3000' },
+      },
+      { defaultTwoDriverWeights: { PRINCIPAL: '0.0000', SUPPORT: '1.0000' } },
+      { defaultTwoDriverWeights: { PRINCIPAL: '0.50001', SUPPORT: '0.49999' } },
+      { defaultTwoDriverWeights: { PRINCIPAL: '0.5000' } },
+    ];
+    for (const weights of invalidWeightBodies) {
+      await asAdmin('post', '/api/v1/settings/commission-rules')
+        .send({ rate: '0.1200', ...weights })
         .expect(400);
     }
 
@@ -273,7 +388,70 @@ describe('Ola 1B.1 — Organization Settings (PostgreSQL real aislado)', () => {
     expect(audit?.afterData).toEqual(
       expect.objectContaining({ rate: expect.any(String), effectiveTo: null }),
     );
-    expect(JSON.stringify(audit?.afterData)).not.toContain('splitPolicy');
+    expect(audit?.afterData).toEqual(
+      expect.objectContaining({
+        splitPolicy: expect.any(String),
+        defaultTwoDriverWeights: expect.any(Object),
+      }),
+    );
+  });
+
+  it('7b. Versiona pesos 50/50 y ponderado 70/30 validando suma exacta', async () => {
+    const fifty = await asAdmin('post', '/api/v1/settings/commission-rules')
+      .send({
+        rate: '0.1200',
+        splitPolicy: 'EQUAL_50_50',
+        defaultTwoDriverWeights: { PRINCIPAL: '0.5000', SUPPORT: '0.5000' },
+      })
+      .expect(201);
+    createdCommissionRuleIds.push(fifty.body.data.id);
+    expect(fifty.body.data.splitPolicy).toBe('EQUAL_50_50');
+    expect(fifty.body.data.defaultTwoDriverWeights).toEqual({
+      PRINCIPAL: '0.5000',
+      SUPPORT: '0.5000',
+    });
+
+    const weighted = await asAdmin('post', '/api/v1/settings/commission-rules')
+      .send({
+        rate: '0.1200',
+        defaultTwoDriverWeights: { PRINCIPAL: '0.7000', SUPPORT: '0.3000' },
+      })
+      .expect(201);
+    createdCommissionRuleIds.push(weighted.body.data.id);
+    expect(weighted.body.data.splitPolicy).toBe('CUSTOM_WEIGHTS');
+    expect(weighted.body.data.defaultTwoDriverWeights).toEqual({
+      PRINCIPAL: '0.7000',
+      SUPPORT: '0.3000',
+    });
+
+    const active = await prisma.commissionRule.findFirstOrThrow({
+      where: { establishmentId: sutiabaId, effectiveTo: null },
+      select: { splitPolicy: true, defaultTwoDriverWeights: true },
+    });
+    expect(active.splitPolicy).toBe('CUSTOM_WEIGHTS');
+    const stored = active.defaultTwoDriverWeights as {
+      PRINCIPAL: number;
+      SUPPORT: number;
+    };
+    expect(
+      new Prisma.Decimal(stored.PRINCIPAL)
+        .plus(new Prisma.Decimal(stored.SUPPORT))
+        .equals(1),
+    ).toBe(true);
+
+    const audit = await prisma.auditLog.findFirst({
+      where: {
+        module: 'organization-settings',
+        action: 'COMMISSION_RULE_VERSIONED',
+        entityId: weighted.body.data.id,
+      },
+    });
+    expect(audit?.afterData).toEqual(
+      expect.objectContaining({
+        splitPolicy: 'CUSTOM_WEIGHTS',
+        defaultTwoDriverWeights: { PRINCIPAL: '0.7000', SUPPORT: '0.3000' },
+      }),
+    );
   });
 
   it('8. Rechaza tipos de cambio inválidos y protege escritura para ACCOUNTING', async () => {

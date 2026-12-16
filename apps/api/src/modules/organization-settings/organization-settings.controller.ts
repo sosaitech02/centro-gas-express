@@ -20,6 +20,7 @@ import type {
 } from '../../common/types/auth.types';
 import { ListVersionsQueryDto } from './dto/list-versions-query.dto';
 import { UpdateEstablishmentLogoDto } from './dto/update-establishment-logo.dto';
+import { UpdateGeneralSettingsDto } from './dto/update-general-settings.dto';
 import { VersionCommissionRuleDto } from './dto/version-commission-rule.dto';
 import { VersionExchangeRateDto } from './dto/version-exchange-rate.dto';
 import {
@@ -113,6 +114,25 @@ export class OrganizationSettingsController {
     @Req() req: AuthenticatedRequest,
   ) {
     const result = await this.settingsService.versionExchangeRate(
+      actor,
+      establishmentId,
+      dto,
+      this.toMeta(req),
+    );
+    return { ...result, requestId: req.requestId };
+  }
+
+  @Patch('settings/general')
+  @Roles(UserRole.GENERAL_ADMIN)
+  @RequirePermissions(PERMISSIONS.SETTINGS_GENERAL_MANAGE)
+  @Throttle({ default: { ttl: 60_000, limit: 30 } })
+  async updateGeneralSettings(
+    @CurrentUser() actor: AuthenticatedUser,
+    @CurrentEstablishmentId() establishmentId: string,
+    @Body() dto: UpdateGeneralSettingsDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    const result = await this.settingsService.updateGeneralSettings(
       actor,
       establishmentId,
       dto,

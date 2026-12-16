@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
@@ -10,6 +11,7 @@ import { PrismaService } from '../../infrastructure/prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import type { ListVersionsQueryDto } from './dto/list-versions-query.dto';
 import type { UpdateEstablishmentLogoDto } from './dto/update-establishment-logo.dto';
+import type { UpdateGeneralSettingsDto } from './dto/update-general-settings.dto';
 import type { VersionCommissionRuleDto } from './dto/version-commission-rule.dto';
 import type { VersionExchangeRateDto } from './dto/version-exchange-rate.dto';
 
@@ -30,23 +32,30 @@ const ESTABLISHMENT_SELECT = {
 
 const SETTINGS_BLOCK_SELECT = {
   defaultCurrency: true,
+  locationProbableThreshold: true,
+  locationSuggestedThreshold: true,
   updatedAt: true,
   updatedByUser: { select: { id: true, username: true, fullName: true } },
 } satisfies Prisma.EstablishmentSettingSelect;
 
 /**
- * Selección pública de la regla de comisión.
- * Deliberadamente NO incluye splitPolicy ni defaultTwoDriverWeights: el reparto
- * multi-motorizado permanece pendiente de decisión formal y no se expone.
+ * Selección pública de la regla de comisión (PROP-OQ-004 aprobada).
+ * Incluye la política de reparto y los pesos de 2 motorizados como strings decimales.
  */
 const COMMISSION_RULE_SELECT = {
   id: true,
   rate: true,
+  splitPolicy: true,
+  defaultTwoDriverWeights: true,
   effectiveFrom: true,
   effectiveTo: true,
   createdAt: true,
   createdByUser: { select: { id: true, username: true, fullName: true } },
 } satisfies Prisma.CommissionRuleSelect;
+
+type CommissionRulePublicRow = Prisma.CommissionRuleGetPayload<{
+  select: typeof COMMISSION_RULE_SELECT;
+}>;
 
 const EXCHANGE_RATE_SELECT = {
   id: true,
@@ -61,6 +70,7 @@ const EXCHANGE_RATE_SELECT = {
 
 const DEFAULT_SPLIT_POLICY = 'EQUAL_50_50';
 const DEFAULT_TWO_DRIVER_WEIGHTS = { PRINCIPAL: 0.5, SUPPORT: 0.5 };
+const HALF = new Prisma.Decimal('0.5');
 
 @Injectable()
 export class OrganizationSettingsService {
@@ -127,11 +137,17 @@ export class OrganizationSettingsService {
         general: establishment.settings
           ? {
               defaultCurrency: establishment.settings.defaultCurrency,
+              locationProbableThreshold:
+                establishment.settings.locationProbableThreshold.toFixed(4),
+              locationSuggestedThreshold:
+                establishment.settings.locationSuggestedThreshold.toFixed(4),
               updatedAt: establishment.settings.updatedAt,
               updatedBy: establishment.settings.updatedByUser,
             }
           : null,
-        commissionRule,
+        commissionRule: commissionRule
+          ? this.mapCommissionRule(commissionRule)
+          : null,
         exchangeRate,
       },
     };
@@ -151,7 +167,7 @@ export class OrganizationSettingsService {
     ]);
 
     return {
-      data: rows,
+      data: rows.map((row) => this.mapCommissionRule(row)),
       meta: {
         page: query.page,
         limit: query.limit,
@@ -174,6 +190,9 @@ export class OrganizationSettingsService {
       min: '0',
       max: '1',
     });
+    const requestedWeights = dto.defaultTwoDriverWeights
+      ? this.parseCommissionWeights(dto.defaultTwoDriverWeights)
+      : null;
 
     try {
       const created = await this.prisma.$transaction(async (tx) => {
@@ -194,16 +213,30 @@ export class OrganizationSettingsService {
           });
         }
 
+        // PROP-OQ-004: si el cliente no envía reparto, se conserva el vigente.
+        const splitPolicy =
+          dto.splitPolicy ??
+          (requestedWeights
+            ? requestedWeights.principal.equals(HALF) &&
+              requestedWeights.support.equals(HALF)
+              ? 'EQUAL_50_50'
+              : 'CUSTOM_WEIGHTS'
+            : (active?.splitPolicy ?? DEFAULT_SPLIT_POLICY));
+
+        const weightsJson: Prisma.InputJsonValue = requestedWeights
+          ? {
+              PRINCIPAL: Number(requestedWeights.principal.toFixed(4)),
+              SUPPORT: Number(requestedWeights.support.toFixed(4)),
+            }
+          : ((active?.defaultTwoDriverWeights ??
+              DEFAULT_TWO_DRIVER_WEIGHTS) as Prisma.InputJsonValue);
+
         const row = await tx.commissionRule.create({
           data: {
             establishmentId,
             rate,
-            // DECISIÓN PENDIENTE: el reparto multi-motorizado no está aprobado.
-            // El endpoint no lo acepta ni lo expone; se conserva la política vigente
-            // sin alterarla para satisfacer las columnas obligatorias del esquema.
-            splitPolicy: active?.splitPolicy ?? DEFAULT_SPLIT_POLICY,
-            defaultTwoDriverWeights: (active?.defaultTwoDriverWeights ??
-              DEFAULT_TWO_DRIVER_WEIGHTS) as Prisma.InputJsonValue,
+            splitPolicy,
+            defaultTwoDriverWeights: weightsJson,
             createdByUserId: actor.id,
           },
           select: COMMISSION_RULE_SELECT,
@@ -220,13 +253,21 @@ export class OrganizationSettingsService {
             action: 'COMMISSION_RULE_VERSIONED',
             beforeData: active
               ? {
-                  rate: active.rate.toString(),
+                  rate: active.rate.toFixed(4),
+                  splitPolicy: active.splitPolicy,
+                  defaultTwoDriverWeights: this.formatWeights(
+                    active.defaultTwoDriverWeights,
+                  ),
                   effectiveFrom: active.effectiveFrom.toISOString(),
                   effectiveTo: null,
                 }
               : undefined,
             afterData: {
-              rate: row.rate.toString(),
+              rate: row.rate.toFixed(4),
+              splitPolicy: row.splitPolicy,
+              defaultTwoDriverWeights: this.formatWeights(
+                row.defaultTwoDriverWeights,
+              ),
               effectiveFrom: row.effectiveFrom.toISOString(),
               effectiveTo: null,
             },
@@ -243,7 +284,7 @@ export class OrganizationSettingsService {
         return row;
       });
 
-      return { data: created };
+      return { data: this.mapCommissionRule(created) };
     } catch (error) {
       this.rethrowVersionConflict(
         error,
@@ -376,6 +417,132 @@ export class OrganizationSettingsService {
     }
   }
 
+  async updateGeneralSettings(
+    actor: AuthenticatedUser,
+    establishmentId: string,
+    dto: UpdateGeneralSettingsDto,
+    meta: SettingsRequestMeta,
+  ) {
+    if (
+      dto.locationProbableThreshold === undefined &&
+      dto.locationSuggestedThreshold === undefined
+    ) {
+      throw new BadRequestException({
+        errorCode: 'EMPTY_UPDATE',
+        message: 'Debes enviar al menos un umbral a actualizar.',
+      });
+    }
+
+    const providedProbable =
+      dto.locationProbableThreshold !== undefined
+        ? parseExactDecimal(dto.locationProbableThreshold, {
+            field: 'locationProbableThreshold',
+            errorCode: 'INVALID_LOCATION_THRESHOLDS',
+            maxScale: 4,
+            min: '0.0001',
+            max: '1.0000',
+          })
+        : undefined;
+    const providedSuggested =
+      dto.locationSuggestedThreshold !== undefined
+        ? parseExactDecimal(dto.locationSuggestedThreshold, {
+            field: 'locationSuggestedThreshold',
+            errorCode: 'INVALID_LOCATION_THRESHOLDS',
+            maxScale: 4,
+            min: '0.0001',
+            max: '0.9999',
+          })
+        : undefined;
+
+    const settings = await this.prisma.$transaction(async (tx) => {
+      await this.lockEstablishment(tx, establishmentId);
+
+      const current = await tx.establishmentSetting.findUnique({
+        where: { establishmentId },
+        select: SETTINGS_BLOCK_SELECT,
+      });
+
+      const probable =
+        providedProbable ??
+        current?.locationProbableThreshold ??
+        new Prisma.Decimal('0.8500');
+      const suggested =
+        providedSuggested ??
+        current?.locationSuggestedThreshold ??
+        new Prisma.Decimal('0.6000');
+
+      if (!(suggested.gt(0) && suggested.lt(probable) && probable.lte(1))) {
+        throw new BadRequestException({
+          errorCode: 'INVALID_LOCATION_THRESHOLDS',
+          message:
+            'Debe cumplirse 0 < locationSuggestedThreshold < locationProbableThreshold <= 1.0000.',
+        });
+      }
+
+      const row = await tx.establishmentSetting.upsert({
+        where: { establishmentId },
+        update: {
+          locationProbableThreshold: probable,
+          locationSuggestedThreshold: suggested,
+          updatedByUserId: actor.id,
+        },
+        create: {
+          establishmentId,
+          locationProbableThreshold: probable,
+          locationSuggestedThreshold: suggested,
+          defaultCurrency: 'NIO',
+          updatedByUserId: actor.id,
+        },
+        select: SETTINGS_BLOCK_SELECT,
+      });
+
+      await this.audit.record(
+        {
+          establishmentId,
+          actorUserId: actor.id,
+          actorRole: actor.role,
+          module: 'organization-settings',
+          entityType: 'establishment',
+          entityId: establishmentId,
+          action: 'SETTINGS_UPDATED',
+          beforeData: current
+            ? {
+                locationProbableThreshold:
+                  current.locationProbableThreshold.toFixed(4),
+                locationSuggestedThreshold:
+                  current.locationSuggestedThreshold.toFixed(4),
+              }
+            : undefined,
+          afterData: {
+            locationProbableThreshold: row.locationProbableThreshold.toFixed(4),
+            locationSuggestedThreshold: row.locationSuggestedThreshold.toFixed(4),
+          },
+          metadata: {
+            result: 'SUCCESS',
+            ip: meta.ipAddress,
+            userAgent: meta.userAgent,
+          },
+          requestId: meta.requestId,
+        },
+        tx,
+      );
+
+      return row;
+    });
+
+    return {
+      data: {
+        establishmentId,
+        defaultCurrency: settings.defaultCurrency,
+        locationProbableThreshold: settings.locationProbableThreshold.toFixed(4),
+        locationSuggestedThreshold:
+          settings.locationSuggestedThreshold.toFixed(4),
+        updatedAt: settings.updatedAt,
+        updatedBy: settings.updatedByUser,
+      },
+    };
+  }
+
   async updateEstablishmentLogo(
     actor: AuthenticatedUser,
     establishmentId: string,
@@ -425,6 +592,69 @@ export class OrganizationSettingsService {
     });
 
     return { data: updated };
+  }
+
+  private parseCommissionWeights(weights: {
+    PRINCIPAL: string;
+    SUPPORT: string;
+  }): { principal: Prisma.Decimal; support: Prisma.Decimal } {
+    const principal = parseExactDecimal(weights.PRINCIPAL, {
+      field: 'defaultTwoDriverWeights.PRINCIPAL',
+      errorCode: 'INVALID_COMMISSION_WEIGHTS',
+      maxScale: 4,
+      min: '0.0001',
+      max: '0.9999',
+    });
+    const support = parseExactDecimal(weights.SUPPORT, {
+      field: 'defaultTwoDriverWeights.SUPPORT',
+      errorCode: 'INVALID_COMMISSION_WEIGHTS',
+      maxScale: 4,
+      min: '0.0001',
+      max: '0.9999',
+    });
+
+    if (!principal.plus(support).equals(1)) {
+      throw new BadRequestException({
+        errorCode: 'INVALID_COMMISSION_WEIGHTS',
+        message:
+          'Los pesos PRINCIPAL y SUPPORT deben sumar exactamente 1.0000.',
+      });
+    }
+
+    return { principal, support };
+  }
+
+  private mapCommissionRule(row: CommissionRulePublicRow) {
+    return {
+      id: row.id,
+      rate: row.rate.toFixed(4),
+      splitPolicy: row.splitPolicy,
+      defaultTwoDriverWeights: this.formatWeights(row.defaultTwoDriverWeights),
+      effectiveFrom: row.effectiveFrom,
+      effectiveTo: row.effectiveTo,
+      createdAt: row.createdAt,
+      createdByUser: row.createdByUser,
+    };
+  }
+
+  private formatWeights(
+    value: Prisma.JsonValue,
+  ): { PRINCIPAL: string; SUPPORT: string } {
+    const record =
+      value && typeof value === 'object' && !Array.isArray(value)
+        ? (value as Record<string, unknown>)
+        : {};
+    return {
+      PRINCIPAL: this.weightToString(record.PRINCIPAL),
+      SUPPORT: this.weightToString(record.SUPPORT),
+    };
+  }
+
+  private weightToString(value: unknown): string {
+    if (typeof value === 'number' || typeof value === 'string') {
+      return new Prisma.Decimal(value).toFixed(4);
+    }
+    return '0.0000';
   }
 
   private async lockEstablishment(
