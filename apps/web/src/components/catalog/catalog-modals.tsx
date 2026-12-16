@@ -499,7 +499,7 @@ export function ProductModal({
         </div>
 
         <div>
-          <Label htmlFor="product-color">Color override (opcional)</Label>
+          <Label htmlFor="product-color">Color personalizado (opcional)</Label>
           <Input
             id="product-color"
             value={colorOverride}
@@ -713,8 +713,8 @@ export function PriceModal({
           <Alert variant="info" className="text-xs">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
             <span>
-              La modalidad Intercambio está deshabilitada porque el producto no rastrea
-              el retorno del envase vacío (`tracksEmptyReturn = false`).
+              La modalidad Intercambio está deshabilitada porque este producto no
+              rastrea retorno de envase vacío.
             </span>
           </Alert>
         ) : null}

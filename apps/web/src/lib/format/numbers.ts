@@ -66,14 +66,21 @@ export function percentInputToFraction(input: string, maxPercent = 100): string 
   return formatFixed(shiftDecimal(trimmed, -2), 4);
 }
 
-/** Monto NIO con prefijo y 2 decimales. */
-export function formatNio(amount: string): string {
-  return `C$ ${formatFixed(amount, 2)}`;
+/** Agrupa la parte entera con comas de miles, sin tocar los decimales. */
+function groupThousands(intPart: string): string {
+  return intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
 
-/** Tipo de cambio USD→NIO con 4 decimales. */
+/** Monto NIO con prefijo, separador de miles y 2 decimales (C$ 2,100.00). */
+export function formatNio(amount: string): string {
+  const [intPart, frac] = formatFixed(amount, 2).split('.');
+  return `C$ ${groupThousands(intPart)}.${frac}`;
+}
+
+/** Tipo de cambio USD→NIO con separador de miles y 4 decimales (C$ 36.6200). */
 export function formatExchangeRate(rate: string): string {
-  return `C$ ${formatFixed(rate, 4)}`;
+  const [intPart, frac] = formatFixed(rate, 4).split('.');
+  return `C$ ${groupThousands(intPart)}.${frac}`;
 }
 
 /** Valida un monto C$ con hasta 2 decimales y lo normaliza. */

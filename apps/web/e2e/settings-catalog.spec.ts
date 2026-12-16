@@ -177,6 +177,9 @@ test.describe('Ola 1B.2 — SCR-17 Configuraciones y SCR-09 Catálogo', () => {
     await expect(table.getByText('Cilindro TropiGas 25 lb')).toBeVisible();
     await expect(table.locator('.cge-cylinder-chip').first()).toBeVisible();
     await expect(table.getByText('TropiGas · 25 lb').first()).toBeVisible();
+    // Formato NIO con separador de miles (coma) y 2 decimales.
+    await expect(table.getByText('C$ 2,100.00').first()).toBeVisible();
+    await expect(table.getByText('C$ 4,800.00').first()).toBeVisible();
 
     // Acciones visibles sin recorte en 1440 (primera fila de la tabla).
     await expect(table.getByRole('button', { name: /^Editar / }).first()).toBeInViewport();
@@ -381,7 +384,7 @@ test.describe('Ola 1B.2 — SCR-17 Configuraciones y SCR-09 Catálogo', () => {
     const guardDialog = page.locator('dialog[open]');
     await expect(guardDialog.getByLabel('Modalidad')).toHaveValue('STANDARD');
     await expect(guardDialog.locator('option[value="EXCHANGE"]')).toBeDisabled();
-    await expect(guardDialog.getByText(/no rastrea el retorno del envase vacío/i)).toBeVisible();
+    await expect(guardDialog.getByText(/no rastrea retorno de envase vacío/i)).toBeVisible();
     await guardDialog.getByRole('button', { name: 'Cerrar', exact: true }).click();
 
     // Baja y reactivación lógica, sin borrado físico.

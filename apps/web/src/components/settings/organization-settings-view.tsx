@@ -438,7 +438,7 @@ export function OrganizationSettingsView() {
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>
                   Los cambios aplican solo a entregas futuras. No alteran liquidaciones
-                  cerradas ni <em>snapshots</em> históricos de comisión.
+                  cerradas ni <em>registros históricos</em> de comisión.
                 </span>
               </Alert>
             </div>
@@ -722,7 +722,7 @@ export function OrganizationSettingsView() {
                   </div>
                   <form onSubmit={handleSaveLogo} className="flex flex-1 flex-wrap items-end gap-2">
                     <div className="min-w-[220px] flex-1">
-                      <Label htmlFor="logo-asset-path">Ruta del asset</Label>
+                      <Label htmlFor="logo-asset-path">Ruta o URL del logotipo</Label>
                       <Input
                         id="logo-asset-path"
                         value={logoInput}

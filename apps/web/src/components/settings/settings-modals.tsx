@@ -142,7 +142,7 @@ export function CommissionRuleModal({
         <Alert variant="info" className="text-xs">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           <span>
-            No retroactividad: las liquidaciones y <em>snapshots</em> históricos no se
+            No retroactividad: las liquidaciones y <em>registros históricos</em> no se
             modifican. La regla vigente se cierra y se crea una nueva versión.
           </span>
         </Alert>
