@@ -382,6 +382,169 @@ export class CustomersService {
     });
   }
 
+  /**
+   * Alta transaccional en línea reutilizada por OrdersModule (SCR-04).
+   * Permite crear un cliente dentro de una transacción existente con teléfono estrictamente opcional,
+   * detectando teléfonos compartidos (sin bloquear ni fusionar) y auditando CUSTOMER_CREATED.
+   */
+  async createInlineInTransaction(
+    tx: Prisma.TransactionClient,
+    actor: AuthenticatedUser,
+    establishmentId: string,
+    input: {
+      fullName: string;
+      phone?: string | null;
+      phoneType?: PhoneType;
+      notes?: string | null;
+    },
+    meta: CustomersLocationsRequestMeta,
+  ): Promise<CustomerView> {
+    const phonesInput =
+      input.phone && input.phone.trim().length > 0
+        ? [
+            {
+              rawPhone: input.phone.trim(),
+              phoneType: input.phoneType ?? PhoneType.MOBILE,
+              isPrimary: true,
+            },
+          ]
+        : [];
+    const normalizedPhones = this.normalizePhoneInputs(phonesInput);
+    const customerCode = await this.generateNextCustomerCode(tx, establishmentId);
+
+    const created = await tx.customer.create({
+      data: {
+        establishmentId,
+        customerCode,
+        fullName: input.fullName,
+        notes: input.notes ?? null,
+        isActive: true,
+        createdByUserId: actor.id,
+      },
+      select: { id: true },
+    });
+
+    if (normalizedPhones.length > 0) {
+      await tx.customerPhone.createMany({
+        data: normalizedPhones.map((p) => ({
+          establishmentId,
+          customerId: created.id,
+          rawPhone: p.rawPhone,
+          normalizedPhone: p.normalizedPhone,
+          phoneType: p.phoneType,
+          isPrimary: p.isPrimary,
+          isActive: true,
+        })),
+      });
+    }
+
+    const fullRow = await tx.customer.findUniqueOrThrow({
+      where: { id: created.id },
+      select: CUSTOMER_SELECT,
+    });
+
+    const sharedMatches = await this.findSharedPhoneMatches(
+      tx,
+      establishmentId,
+      fullRow.id,
+      normalizedPhones.map((p) => p.normalizedPhone),
+    );
+
+    const mapped = this.mapCustomer(fullRow, sharedMatches);
+
+    await this.audit.record(
+      {
+        establishmentId,
+        actorUserId: actor.id,
+        actorRole: actor.role,
+        module: 'customers-locations',
+        entityType: 'customer',
+        entityId: mapped.id,
+        action: 'CUSTOMER_CREATED',
+        afterData: this.toAuditSnapshot(mapped),
+        metadata: {
+          createdInlineFromOrder: true,
+          sharedPhoneWarning: mapped.sharedPhoneWarning,
+          result: 'SUCCESS',
+          ip: meta.ipAddress,
+          userAgent: meta.userAgent,
+        },
+        requestId: meta.requestId,
+      },
+      tx,
+    );
+
+    return mapped;
+  }
+
+  /**
+   * Garantiza el vínculo N:M activo en customer_locations sin duplicar la terna única
+   * ni violar uq_customer_locations_primary_per_customer.
+   */
+  async ensureCustomerLocationLinkInTransaction(
+    tx: Prisma.TransactionClient,
+    establishmentId: string,
+    customerId: string,
+    locationId: string,
+    options?: {
+      roleInLocation?: string | null;
+      operationalAlias?: string | null;
+    },
+  ): Promise<void> {
+    const existing = await tx.customerLocation.findUnique({
+      where: {
+        establishmentId_customerId_locationId: {
+          establishmentId,
+          customerId,
+          locationId,
+        },
+      },
+      select: { id: true, isActive: true, isPrimary: true },
+    });
+
+    if (existing?.isActive) {
+      return;
+    }
+
+    const hasActivePrimary = await tx.customerLocation.findFirst({
+      where: {
+        establishmentId,
+        customerId,
+        isActive: true,
+        isPrimary: true,
+      },
+      select: { id: true },
+    });
+
+    const shouldBePrimary = !hasActivePrimary;
+    const roleInLocation = options?.roleInLocation?.trim() || 'TITULAR';
+    const operationalAlias = options?.operationalAlias?.trim() || null;
+
+    if (existing) {
+      await tx.customerLocation.update({
+        where: { id: existing.id },
+        data: {
+          isActive: true,
+          isPrimary: shouldBePrimary,
+          ...(options?.roleInLocation ? { roleInLocation } : {}),
+          ...(options?.operationalAlias !== undefined ? { operationalAlias } : {}),
+        },
+      });
+    } else {
+      await tx.customerLocation.create({
+        data: {
+          establishmentId,
+          customerId,
+          locationId,
+          roleInLocation,
+          operationalAlias,
+          isPrimary: shouldBePrimary,
+          isActive: true,
+        },
+      });
+    }
+  }
+
   async update(
     actor: AuthenticatedUser,
     establishmentId: string,

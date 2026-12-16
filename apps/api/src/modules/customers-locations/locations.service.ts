@@ -366,157 +366,222 @@ export class LocationsService {
       },
       responseStatus: 201,
       resourceType: 'location',
-      execute: async (tx) => {
-        let neighborhoodName: string | null = null;
-        if (dto.neighborhoodId) {
-          const nb = await tx.neighborhood.findFirst({
-            where: { id: dto.neighborhoodId, establishmentId, isActive: true },
-            select: { id: true, name: true },
-          });
-          if (!nb) {
-            throw new BadRequestException({
-              errorCode: 'NEIGHBORHOOD_NOT_FOUND',
-              message:
-                'El barrio seleccionado no existe o está inactivo en este establecimiento.',
-            });
-          }
-          neighborhoodName = nb.name;
-        }
-
-        // PROP-OQ-006 / CA-LOC-04: evaluar posibles duplicados contra umbrales dinámicos
-        const matchResult = await this.evaluateMatchCandidates(tx, establishmentId, {
-          normalizedPhone: null,
-          neighborhoodId: dto.neighborhoodId ?? null,
-          primaryAddress: dto.primaryAddress,
-          additionalReferences: dto.additionalReferences ?? null,
-          latitude: coords.latitude,
-          longitude: coords.longitude,
-          limit: 5,
-        });
-
-        const probableThreshold = Number(matchResult.thresholdsApplied.probable);
-        const highRiskCandidates = matchResult.candidates.filter(
-          (c) =>
-            c.matchLevel === 'EXACTA' ||
-            c.matchLevel === 'PROBABLE' ||
-            c.score >= probableThreshold,
-        );
-
-        if (highRiskCandidates.length > 0 && !confirmDuplicate) {
-          throw new ConflictException({
-            errorCode: 'POSSIBLE_DUPLICATE',
-            message:
-              'Se detectaron ubicaciones muy similares en este establecimiento. Verifica los candidatos o confirma explícitamente la creación.',
-            details: [
-              {
-                matchLevel: 'POSIBLE_DUPLICADO',
-                thresholdsApplied: matchResult.thresholdsApplied,
-                candidates: highRiskCandidates.map((c) => ({
-                  locationId: c.locationId,
-                  locationCode: c.locationCode,
-                  neighborhoodName: c.neighborhoodName,
-                  primaryAddress: c.primaryAddress,
-                  additionalReferences: c.additionalReferences,
-                  score: c.score,
-                  matchLevel: 'POSIBLE_DUPLICADO' as const,
-                })),
-              },
-            ],
-          });
-        }
-
-        const canonical = buildLocationCanonicalFields({
-          neighborhoodName,
-          primaryAddress: dto.primaryAddress,
-          additionalReferences: dto.additionalReferences,
-        });
-
-        const locationCode = await this.generateNextLocationCode(tx, establishmentId);
-
-        const created = await tx.location.create({
-          data: {
-            establishmentId,
-            locationCode,
+      execute: async (tx) =>
+        this.createInlineInTransaction(
+          tx,
+          actor,
+          establishmentId,
+          {
             neighborhoodId: dto.neighborhoodId ?? null,
             primaryAddress: dto.primaryAddress,
             additionalReferences: dto.additionalReferences ?? null,
-            normalizedPrimaryAddress: canonical.normalizedPrimaryAddress,
-            normalizedReferences: canonical.normalizedReferences,
-            searchTextCanonical: canonical.searchTextCanonical,
-            latitude: coords.latitude,
-            longitude: coords.longitude,
+            latitude: dto.latitude ?? null,
+            longitude: dto.longitude ?? null,
             contactName: dto.contactName ?? null,
-            contactPhone,
+            contactPhone: dto.contactPhone ?? null,
             contactRole: dto.contactRole ?? null,
-            status: LocationStatus.ACTIVE,
+            confirmDuplicate,
           },
-          select: LOCATION_SELECT,
-        });
-
-        const mapped = this.mapLocation(created);
-
-        await this.audit.record(
-          {
-            establishmentId,
-            actorUserId: actor.id,
-            actorRole: actor.role,
-            module: 'customers-locations',
-            entityType: 'location',
-            entityId: mapped.id,
-            action: 'LOCATION_CREATED',
-            afterData: this.toAuditSnapshot(mapped),
-            metadata: {
-              confirmCreateDespiteDuplicate: confirmDuplicate,
-              highRiskCandidatesCount: highRiskCandidates.length,
-              result: 'SUCCESS',
-              ip: meta.ipAddress,
-              userAgent: meta.userAgent,
-            },
-            requestId: meta.requestId,
-          },
-          tx,
-        );
-
-        // RBAC-MATRIX §6: registrar decisión explícita cuando hubo candidatos relevantes
-        if (matchResult.candidates.length > 0) {
-          await this.audit.record(
-            {
-              establishmentId,
-              actorUserId: actor.id,
-              actorRole: actor.role,
-              module: 'customers-locations',
-              entityType: 'location',
-              entityId: mapped.id,
-              action: 'LOCATION_MATCH_DECISION',
-              afterData: {
-                decision: confirmDuplicate
-                  ? 'CREATE_CONFIRMED_DESPITE_DUPLICATE'
-                  : 'CREATE_NEW_WITH_SUGGESTIONS',
-                createdLocationId: mapped.id,
-                createdLocationCode: mapped.locationCode,
-                thresholdsApplied: matchResult.thresholdsApplied,
-                candidates: matchResult.candidates.map((c) => ({
-                  locationId: c.locationId,
-                  locationCode: c.locationCode,
-                  score: c.score,
-                  matchLevel: c.matchLevel,
-                })),
-              },
-              metadata: {
-                result: 'SUCCESS',
-                ip: meta.ipAddress,
-                userAgent: meta.userAgent,
-              },
-              requestId: meta.requestId,
-            },
-            tx,
-          );
-        }
-
-        return mapped;
-      },
+          meta,
+          { createdInlineFromOrder: false },
+        ),
       sanitizeForReplay: (result) => result,
     });
+  }
+
+  /**
+   * Alta transaccional de ubicación reutilizada por POST /locations y POST /orders (SCR-04).
+   * Evalúa duplicados contra umbrales dinámicos de sede, aplica diccionario cardinal sin mutar texto
+   * original, lanza 409 POSSIBLE_DUPLICATE sin confirmación manual y registra LOCATION_CREATED +
+   * LOCATION_MATCH_DECISION dentro de la transacción activa.
+   */
+  async createInlineInTransaction(
+    tx: Prisma.TransactionClient,
+    actor: AuthenticatedUser,
+    establishmentId: string,
+    input: {
+      neighborhoodId?: string | null;
+      primaryAddress: string;
+      additionalReferences?: string | null;
+      latitude?: string | null;
+      longitude?: string | null;
+      contactName?: string | null;
+      contactPhone?: string | null;
+      contactRole?: string | null;
+      confirmDuplicate?: boolean;
+    },
+    meta: CustomersLocationsRequestMeta,
+    options?: { createdInlineFromOrder?: boolean },
+  ): Promise<LocationView> {
+    const coords = this.parseOptionalCoordinates(input.latitude, input.longitude);
+    const contactPhone =
+      input.contactPhone !== undefined &&
+      input.contactPhone !== null &&
+      input.contactPhone.trim().length > 0
+        ? normalizeNiPhone(input.contactPhone)
+        : null;
+
+    const canonicalProbe = buildLocationCanonicalFields({
+      primaryAddress: input.primaryAddress,
+      additionalReferences: input.additionalReferences,
+    });
+    if (!canonicalProbe.normalizedPrimaryAddress) {
+      throw new BadRequestException({
+        errorCode: 'INVALID_PRIMARY_ADDRESS',
+        message: 'La dirección principal debe contener texto válido.',
+      });
+    }
+
+    const confirmDuplicate = input.confirmDuplicate === true;
+
+    let neighborhoodName: string | null = null;
+    if (input.neighborhoodId) {
+      const nb = await tx.neighborhood.findFirst({
+        where: { id: input.neighborhoodId, establishmentId, isActive: true },
+        select: { id: true, name: true },
+      });
+      if (!nb) {
+        throw new BadRequestException({
+          errorCode: 'NEIGHBORHOOD_NOT_FOUND',
+          message:
+            'El barrio seleccionado no existe o está inactivo en este establecimiento.',
+        });
+      }
+      neighborhoodName = nb.name;
+    }
+
+    // PROP-OQ-006 / CA-LOC-04: evaluar posibles duplicados contra umbrales dinámicos
+    const matchResult = await this.evaluateMatchCandidates(tx, establishmentId, {
+      normalizedPhone: null,
+      neighborhoodId: input.neighborhoodId ?? null,
+      primaryAddress: input.primaryAddress,
+      additionalReferences: input.additionalReferences ?? null,
+      latitude: coords.latitude,
+      longitude: coords.longitude,
+      limit: 5,
+    });
+
+    const probableThreshold = Number(matchResult.thresholdsApplied.probable);
+    const highRiskCandidates = matchResult.candidates.filter(
+      (c) =>
+        c.matchLevel === 'EXACTA' ||
+        c.matchLevel === 'PROBABLE' ||
+        c.score >= probableThreshold,
+    );
+
+    if (highRiskCandidates.length > 0 && !confirmDuplicate) {
+      throw new ConflictException({
+        errorCode: 'POSSIBLE_DUPLICATE',
+        message:
+          'Se detectaron ubicaciones muy similares en este establecimiento. Verifica los candidatos o confirma explícitamente la creación.',
+        details: [
+          {
+            matchLevel: 'POSIBLE_DUPLICADO',
+            thresholdsApplied: matchResult.thresholdsApplied,
+            candidates: highRiskCandidates.map((c) => ({
+              locationId: c.locationId,
+              locationCode: c.locationCode,
+              neighborhoodName: c.neighborhoodName,
+              primaryAddress: c.primaryAddress,
+              additionalReferences: c.additionalReferences,
+              score: c.score,
+              matchLevel: 'POSIBLE_DUPLICADO' as const,
+            })),
+          },
+        ],
+      });
+    }
+
+    const canonical = buildLocationCanonicalFields({
+      neighborhoodName,
+      primaryAddress: input.primaryAddress,
+      additionalReferences: input.additionalReferences,
+    });
+
+    const locationCode = await this.generateNextLocationCode(tx, establishmentId);
+
+    const created = await tx.location.create({
+      data: {
+        establishmentId,
+        locationCode,
+        neighborhoodId: input.neighborhoodId ?? null,
+        primaryAddress: input.primaryAddress,
+        additionalReferences: input.additionalReferences ?? null,
+        normalizedPrimaryAddress: canonical.normalizedPrimaryAddress,
+        normalizedReferences: canonical.normalizedReferences,
+        searchTextCanonical: canonical.searchTextCanonical,
+        latitude: coords.latitude,
+        longitude: coords.longitude,
+        contactName: input.contactName ?? null,
+        contactPhone,
+        contactRole: input.contactRole ?? null,
+        status: LocationStatus.ACTIVE,
+      },
+      select: LOCATION_SELECT,
+    });
+
+    const mapped = this.mapLocation(created);
+
+    await this.audit.record(
+      {
+        establishmentId,
+        actorUserId: actor.id,
+        actorRole: actor.role,
+        module: 'customers-locations',
+        entityType: 'location',
+        entityId: mapped.id,
+        action: 'LOCATION_CREATED',
+        afterData: this.toAuditSnapshot(mapped),
+        metadata: {
+          createdInlineFromOrder: options?.createdInlineFromOrder === true,
+          confirmCreateDespiteDuplicate: confirmDuplicate,
+          highRiskCandidatesCount: highRiskCandidates.length,
+          result: 'SUCCESS',
+          ip: meta.ipAddress,
+          userAgent: meta.userAgent,
+        },
+        requestId: meta.requestId,
+      },
+      tx,
+    );
+
+    if (matchResult.candidates.length > 0) {
+      await this.audit.record(
+        {
+          establishmentId,
+          actorUserId: actor.id,
+          actorRole: actor.role,
+          module: 'customers-locations',
+          entityType: 'location',
+          entityId: mapped.id,
+          action: 'LOCATION_MATCH_DECISION',
+          afterData: {
+            decision: confirmDuplicate
+              ? 'CREATE_CONFIRMED_DESPITE_DUPLICATE'
+              : 'CREATE_NEW_WITH_SUGGESTIONS',
+            createdLocationId: mapped.id,
+            createdLocationCode: mapped.locationCode,
+            thresholdsApplied: matchResult.thresholdsApplied,
+            candidates: matchResult.candidates.map((c) => ({
+              locationId: c.locationId,
+              locationCode: c.locationCode,
+              score: c.score,
+              matchLevel: c.matchLevel,
+            })),
+          },
+          metadata: {
+            createdInlineFromOrder: options?.createdInlineFromOrder === true,
+            result: 'SUCCESS',
+            ip: meta.ipAddress,
+            userAgent: meta.userAgent,
+          },
+          requestId: meta.requestId,
+        },
+        tx,
+      );
+    }
+
+    return mapped;
   }
 
   async update(
