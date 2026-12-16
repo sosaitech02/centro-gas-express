@@ -1,7 +1,7 @@
 # CGE — Estado Actual del Proyecto (Project State)
 
-- **Estado del documento:** `APROBADO (Línea base GATE-01..GATE-04 + Ola 1 + DEC-013 + Ola 2A verificada)`
-- **Versión:** `0.8.0`
+- **Estado del documento:** `APROBADO (Línea base GATE-01..GATE-04 + Ola 1 + DEC-013 + Ola 2 + DEC-014)`
+- **Versión:** `0.9.0`
 - **Última actualización:** `2026-12-16`
 - **Ubicación:** `docs/PROJECT-STATE.md`
 
@@ -9,12 +9,12 @@
 
 ## 1. Resumen ejecutivo del estado actual
 
-- **Fase activa:** **Líneas base `GATE-01`, `GATE-02`, `GATE-03` y `GATE-04` (`04A`, `04B`, `04C`) aprobadas (`APPROVED`, `2026-12-15`)**, más **Ola 1 (1A + 1B)** y **`DEC-013 V2`** publicadas en `origin/main` (`0da5e9c`), y **Ola 2A** implementada y verificada localmente (pendiente de revisión/autorización para publicación y paso a Ola 2B).
-- **Siguiente paso habilitado:** Revisión y autorización del responsable para publicar **Ola 2A** e iniciar **Ola 2B** rumbo a **`GATE-05`** — Pedidos (`OrdersModule`), Recepción rápida (`SCR-04`), Tablero de despacho (`SCR-05`), Detalle de pedido (`SCR-06`) y operación móvil del motorizado (`SCR-18..20`). *(`GATE-05` permanece estrictamente `PENDING`).*
+- **Fase activa:** **Líneas base `GATE-01`..`GATE-04` (`04A`, `04B`, `04C`) aprobadas (`APPROVED`, `2026-12-15`)**, **Ola 1 (1A + 1B)**, **`DEC-013 V2`**, **Ola 2A** y **Ola 2B** implementadas y verificadas (`8a15ed8` en `main`), con **`DEC-014`** (`CONFIRMED`, `2026-12-16`) en ejecución controlada (pago previsto y cambio para despacho de motorizados, Pre-Ola 3A).
+- **Siguiente paso habilitado:** Cerrar y publicar **`DEC-014`** e iniciar **Ola 3A** (Inventario y Kardex Dual `FULL`/`EMPTY`/`DAMAGED_LEAK`, Custodia de Motorizados y Compras) rumbo a **`GATE-05`**. *(`GATE-05` permanece estrictamente `PENDING`).*
 - **Organización / Establecimiento objetivo del MVP:** Centro Gas Express — Establecimiento **Centro Gas Express Sutiaba** (`CONFIRMED`), bajo arquitectura de aislamiento total por establecimiento (`DEC-006`).
 - **Stack tecnológico aprobado (`PROP-001`):** Next.js `15.5.29` + React `19.3.1` + TypeScript `5.9.3` + Tailwind CSS `4.3.5` (frontend), NestJS `11.2.12` + TypeScript (backend), PostgreSQL `16.15` (Docker local), Prisma `6.19.3` y Jest `29.7.0` en monolito modular con frontend y backend separados (`CONFIRMED / APPROVED`).
-- **Estado del código fuente e infraestructura:** **Ola 1 (1A + 1B)** y **`DEC-013 V2`** publicadas (`0da5e9c`) + **Ola 2A implementada y verificada (`2026-12-16`)**: Prisma **41 tablas** (sin cambios de esquema ni migraciones nuevas), `verify-db.ts` `8/8 PASS`, `CustomersLocationsModule` completo (clientes, teléfonos 8 dígitos NI con advertencia de teléfono compartido, barrios, ubicaciones con dirección principal/referencias separadas, normalizador con diccionario cardinal Nicaragua, búsqueda `pg_trgm`/`unaccent` con umbrales dinámicos, fusión irreversible exclusiva de `GENERAL_ADMIN` protegida con `IdempotencyService` DEC-013 y auditoría), interfaces `SCR-07` (`/customers`) y `SCR-08` (`/locations`), `typecheck`/`lint`/`build` `0` errores, Jest API `117/117 PASS` (`10/10` suites) y Playwright `22/22 PASS` (`4/4` suites) sobre BD aislada. **Ola 2B (pedidos, recepción rápida, despacho y móvil) todavía NO iniciada.**
-- **Estado de aprobaciones (Gates):** **`GATE-01` a `GATE-04` (`04A`, `04B`, `04C`) están `APPROVED`** (`2026-12-15`). **`GATE-05` a `GATE-07` permanecen estrictamente en `PENDING`** (ver [`GATES-REGISTRY.md`](./GATES-REGISTRY.md)). `DEC-013` está `CONFIRMED` (aprobación formal de Ramón Sosa, Responsable del proyecto, `2026-12-16`; commits `d080bd7`, `ffb9c16` y `0da5e9c` publicados y sincronizados en `origin/main`).
+- **Estado del código fuente e infraestructura:** **Ola 1**, **`DEC-013`**, **Ola 2A** y **Ola 2B** cerradas y verificadas (`8a15ed8`), más **`DEC-014`** aprobada (`2026-12-16`): Prisma **41 tablas** (migración aditiva de 4 columnas opcionales en `orders` para pago previsto/cambio, `0` tablas nuevas), `CustomersLocationsModule`, `OrdersModule`, subconjunto operativo de `DispatchCommissionsModule` y pantallas `SCR-04..09`, `SCR-16..20`. **Ola 3 (Inventario/Kardex/Custodia/Compras, Comisiones y Caja/Pagos) y Ola 4 (Dashboard/Reportes) todavía NO iniciadas.**
+- **Estado de aprobaciones (Gates):** **`GATE-01` a `GATE-04` (`04A`, `04B`, `04C`) están `APPROVED`** (`2026-12-15`). **`GATE-05` a `GATE-07` permanecen estrictamente en `PENDING`** (ver [`GATES-REGISTRY.md`](./GATES-REGISTRY.md)). `DEC-013` y `DEC-014` están `CONFIRMED` (`2026-12-16`).
 
 ---
 
@@ -46,6 +46,7 @@
    - **`04C.2`:** `apps/api` NestJS `11.2.12` (`PrismaModule`, `HealthModule`, `IamModule`, `AuditModule`, guards JWT/`must_change_password`/Roles/Permissions/EstablishmentContext, `GlobalExceptionFilter` y 8 módulos placeholder) + `apps/web` Next.js `15.5.29` (tokens `DESIGN.md` `#F7F7F5`/`#1B4965`/`#0F2130`, 3 fuentes, 6 primitivos `shadcn/ui`, `SCR-01`, `SCR-02`, `/dashboard` y `/driver`). Verificado con `typecheck`/`lint`/`build` en verde, Jest `13/13 PASS` y humo real en puerto `3001`.
 9. **Ola 1 cerrada en código (`2026-12-15`/`2026-12-16`):** `1A.1` shell responsive, `1A.2` IAM/Auditoría API, `1A.3` `/users` y `/audit`, `1B.1`/`1B.1b` `organization-settings` y `catalog` API, `1B.2` `/settings` (`SCR-17`) y `/catalog` (`SCR-09`). Todos verificados con `typecheck`, `lint`, `build`, Jest y Playwright en BD aislada.
 10. **DEC-013 - Idempotencia persistente y transaccional en PostgreSQL (`2026-12-16`):** nueva tabla técnica `idempotency_keys` (41.ª tabla), enum `IdempotencyStatus`, migración aditiva `20261216152240_add_idempotency_keys_dec_013` (con `CHECK` de integridad y FK compuesta a `user_establishments`), `IdempotencyModule`/`IdempotencyService` en `apps/api/src/infrastructure/idempotency/`, migración de IAM (`POST /users`, `POST /users/:id/reset-password`) desde la reserva en memoria hacia PostgreSQL, sanitización por lista blanca (`temporaryPassword: null` persistido), hash canónico versionado (`IDEMPOTENCY_HASH_VERSION`), conflicto `P2034` controlado y pruebas unitarias + E2E de concurrencia, `lock_token`, recuperación, expiración/reutilización, respuesta HTTP perdida, atomicidad, aislamiento, FK compuesta física y purga. `schema.prisma` y `verify-db.ts` actualizados a 41 tablas; seed original intacto.
+11. **Ola 2 (2A + 2B) implementada (`2026-12-16`) y `DEC-014` (`CONFIRMED`):** cerrados `CustomersLocationsModule` (`SCR-07`, `SCR-08`), `OrdersModule`, subconjunto operativo de `DispatchCommissionsModule`, backoffice de pedidos (`SCR-04..06`) y operación móvil del motorizado (`SCR-18..20`). Aprobada formalmente **`DEC-014`** (pago previsto opcional en `orders` y cálculo exacto en servidor del cambio en `C$` para despacho, sin tocar tablas de Caja de Ola 3B).
 
 ---
 
@@ -62,8 +63,10 @@
 | **Fundación Técnica (`GATE-04C`)** | `APPROVED` | `04C.1` (Docker Postgres 16 + Prisma + seed + `verify-db`) + `04C.2` (NestJS API + Next.js Web `DESIGN.md` + `typecheck`/`lint`/`build` + Jest + humo `200`). **`GATE-04` global `APPROVED`.** |
 | **Ola 1 (1A + 1B)** | `IMPLEMENTADA Y PUBLICADA` | IAM/Usuarios/Auditoría (`/users`, `/audit`), Configuraciones (`/settings`) y Catálogo (`/catalog`) operativos y publicados en `origin/main`; Playwright 18/18 y Jest API 104/104 verificados tras `DEC-013`. |
 | **Infraestructura de Idempotencia (`DEC-013`)** | `CONFIRMED` (`2026-12-16`, Ramón Sosa) — publicada (`0da5e9c`) | 41 tablas (`idempotency_keys`), `IdempotencyModule`/`IdempotencyService` persistentes, IAM migrado sin reserva en memoria, pruebas de concurrencia/seguridad/recuperación. |
-| **Ola 2A — Clientes, Teléfonos, Barrios y Ubicaciones (`PROP-OQ-006`)** | `IMPLEMENTADA Y VERIFICADA (LOCAL)` | `CustomersLocationsModule` + `SCR-07` (`/customers`) + `SCR-08` (`/locations`) verificados con `typecheck`/`lint`/`build`, `db:verify` `8/8`, Jest API `117/117` y Playwright `22/22` sobre BD aislada. Pendiente autorización para `git push`. |
-| **Implementación MVP — Olas 2B a 4 (`GATE-05`)** | `PENDING` *(Siguiente: Ola 2B)* | **Ola 2B** (Pedidos, Recepción rápida `SCR-04`, Despacho `SCR-05`/`SCR-06`, Móvil `SCR-18..20`), **Ola 3** y **Ola 4** no iniciadas. `GATE-05` permanece estrictamente `PENDING`. |
+| **Ola 2A — Clientes, Teléfonos, Barrios y Ubicaciones (`PROP-OQ-006`)** | `IMPLEMENTADA Y PUBLICADA` | `CustomersLocationsModule` + `SCR-07` (`/customers`) + `SCR-08` (`/locations`) + blindaje global `ModalDialog` publicados en `origin/main` (`0beb912`). |
+| **Ola 2B — Pedidos, Despacho y Móvil Motorizado** | `IMPLEMENTADA Y VERIFICADA` | `OrdersModule` + despacho/móvil (`SCR-04..06`, `SCR-18..20`) implementados y verificados (`301ae69` publicado + `8a15ed8` micro-fix local). |
+| **Pago Previsto y Cambio para Despacho (`DEC-014`)** | `CONFIRMED` (`2026-12-16`) | 4 columnas aditivas *nullable* en `orders` (`41` tablas intactas), cálculo exacto `Decimal` en servidor (`C$`/`USD` → cambio en `C$`) y visibilidad en `SCR-04`, `SCR-05`, `SCR-06`, `SCR-18` y `SCR-19`. Sin escrituras en Caja (Ola 3B). |
+| **Implementación MVP — Olas 3 y 4 (`GATE-05`)** | `PENDING` *(Siguiente: Ola 3A)* | **Ola 3A** (Inventario/Kardex Dual, Custodia y Compras), **Ola 3B** (Comisiones y Caja/Pagos) y **Ola 4** (Dashboard y Reportes CSV/PDF) no iniciadas. `GATE-05` permanece estrictamente `PENDING`. |
 | **Impresión Operativa de Ubicaciones (`GATE-06`)** | `PENDING` *(Segunda Fase)* | `OQ-009` y `OQ-010` diferidas sin bloquear MVP. |
 | **Pagos Electrónicos en Línea (`GATE-07`)** | `PENDING` *(Segunda Fase)* | `PROP-003` aprobada como principio futuro; `OQ-011`..`015` diferidas y sin proveedor seleccionado. |
 
@@ -71,5 +74,5 @@
 
 ## 4. Siguiente paso habilitado
 
-1. Revisar y aprobar los commits locales de **Ola 2A** y autorizar explícitamente su publicación en `origin/main`.
-2. Iniciar la **Ola 2B del MVP** rumbo a **`GATE-05`**: implementar `OrdersModule` + despacho de `DispatchCommissionsModule` y las vistas `SCR-04` (`/orders/new`), `SCR-05` (`/orders`), `SCR-06` (`/orders/[id]`) y operación móvil (`SCR-18..20`). `GATE-05` permanece `PENDING` hasta completar Olas 2B–4 y UAT en Sutiaba.
+1. Cerrar verificación integral de **`DEC-014`** (migración aditiva `orders`, cálculo en servidor, UI `SCR-04..06` / `SCR-18..19` y pruebas automatizadas) y revisar capturas antes de publicar en `origin/main`.
+2. Iniciar la **Ola 3A del MVP** rumbo a **`GATE-05`**: Inventario y Kardex Dual (`FULL`/`EMPTY`/`DAMAGED_LEAK`), Custodia de Motorizados y Compras (`SCR-10..12`). `GATE-05` permanece `PENDING` hasta completar Olas 3–4 y UAT en Sutiaba.

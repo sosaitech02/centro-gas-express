@@ -179,6 +179,24 @@ Registrar de forma cronológica y auditable las decisiones de alcance y reglas d
 - **Commits de referencia:** `d080bd7` (implementación) y `ffb9c16` (endurecimiento posterior a la auditoría).
 - **Referencias:** [`docs/architecture/DATABASE-DESIGN.md`](./architecture/DATABASE-DESIGN.md) (§3.1, §4.2.1), [`docs/architecture/SYSTEM-ARCHITECTURE.md`](./architecture/SYSTEM-ARCHITECTURE.md) (§4.1, §4.3), [`docs/architecture/API-CONTRACTS.md`](./architecture/API-CONTRACTS.md) (§1.2), [`docs/PROJECT-STATE.md`](./PROJECT-STATE.md).
 
+### DEC-014 — Pago previsto y cálculo de cambio para despacho de motorizados (Pre-Ola 3A)
+- **Fecha efectiva:** `2026-12-16`
+- **Estado:** `CONFIRMED`
+- **Aprobador:** Responsable del proyecto (autorización expresa).
+- **Naturaleza operativa y frontera con Ola 3B:**
+  1. Registra de forma **estrictamente opcional** en el pedido (`orders`) la forma de pago prevista por el cliente y el monto/billete con el que pagará en efectivo, permitiendo calcular en servidor el cambio exacto en córdobas (`C$`) para que `Contabilidad` entregue el sencillo al `Motorizado` (o indique llevar datáfono POS) antes de salir a ruta.
+  2. **No constituye cobro definitivo ni movimiento de Caja:** no crea ni altera registros en `payments`, `cash_sessions` ni `cash_movements` (que permanecen íntegramente en **Ola 3B**). Al habilitar `SCR-14A` (Caja Multimoneda), servirá únicamente como valor inicial editable al registrar el cobro real.
+- **Reglas aprobadas (alineadas a `DEC-010`):**
+  1. **Reutilización estricta de `PaymentMethod` (`DEC-010`):** únicamente `CASH_NIO`, `CASH_USD`, `DEBIT_POS_NIO` y `DEBIT_POS_USD` (cero crédito comercial, cero transferencias/ACH ni pasarela web).
+  2. **Cuatro columnas aditivas opcionales en `orders` (`41` tablas intactas):** `expected_payment_method`, `expected_tender_amount`, `expected_exchange_rate_snapshot` y `expected_change_nio`, todas *nullable* (`NULL` permitido) para preservar 100 % compatibilidad retroactiva y no bloquear el registro cuando el cliente no indica con qué pagará.
+  3. **Cálculo autoritativo en servidor con precisión exacta (`Decimal`, `ROUND_HALF_UP`, cero `float`):**
+     - Sin método previsto: si se envía monto sin método → `400 EXPECTED_PAYMENT_METHOD_REQUIRED`; si ambos son nulos → las 4 columnas quedan `NULL`.
+     - Tarjeta POS (`DEBIT_POS_NIO` / `DEBIT_POS_USD`): no admite monto de billete (`400 TENDER_AMOUNT_NOT_APPLICABLE_FOR_POS`); guarda únicamente el método previsto y orienta a llevar datáfono POS.
+     - Efectivo `C$` (`CASH_NIO`): monto opcional; si se envía debe ser `> 0` y `>= total_nio` (`400 EXPECTED_TENDER_INSUFFICIENT` si es menor), calculando `expected_change_nio = expected_tender_amount - total_nio`.
+     - Efectivo `USD` (`CASH_USD`): monto opcional; si se envía consulta el tipo de cambio activo vigente del establecimiento (`exchange_rates` con `effective_to IS NULL`, rechazando `409 ACTIVE_EXCHANGE_RATE_REQUIRED` si no existe), congela `expected_exchange_rate_snapshot` (4 decimales), convierte en `Decimal` redondeando a 2 decimales y calcula `expected_change_nio` **siempre en `C$`** (`DEC-010`), rechazando `400 EXPECTED_TENDER_INSUFFICIENT` si el equivalente no cubre `total_nio`.
+  4. **Visibilidad operativa:** captura opcional en `SCR-04` (`/orders/new`), edición en borradores `PENDING_APPROVAL` (`PATCH /orders/:id`) y consulta en `SCR-05` (`/orders`), `SCR-06` (`/orders/[id]`), `SCR-18` (`/driver`) y `SCR-19` (`/driver/deliveries/[id]`).
+- **Referencias:** [`docs/architecture/DATABASE-DESIGN.md`](./architecture/DATABASE-DESIGN.md) (§4.5), [`docs/architecture/API-CONTRACTS.md`](./architecture/API-CONTRACTS.md) (§2.5, §2.7, Flujo 3), [`docs/ux-ui/SCREEN-INVENTORY.md`](./ux-ui/SCREEN-INVENTORY.md), [`docs/PROJECT-STATE.md`](./PROJECT-STATE.md).
+
 ---
 
 ## 3. Propuestas Técnicas y Funcionales Formalmente Aprobadas (`CONFIRMED / APPROVED`)
