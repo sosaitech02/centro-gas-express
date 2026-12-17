@@ -12,6 +12,7 @@ import {
   IsArray,
   IsBoolean,
   IsEnum,
+  IsIn,
   IsInt,
   IsNotEmpty,
   IsOptional,
@@ -334,4 +335,11 @@ export class ListOrdersQueryDto {
   @IsString({ message: 'search debe ser texto.' })
   @MaxLength(160, { message: 'search no puede exceder 160 caracteres.' })
   search?: string;
+
+  @IsOptional()
+  @Transform(trimOptionalString)
+  @IsIn(['PAID', 'UNPAID'], {
+    message: 'paymentStatus debe ser PAID o UNPAID.',
+  })
+  paymentStatus?: 'PAID' | 'UNPAID';
 }

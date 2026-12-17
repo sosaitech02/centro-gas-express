@@ -1138,8 +1138,19 @@ describe('Ola 3A.1 — Inventario/Kardex Dual, Custodia, Compras y DAMAGED_REPLA
       expect(drvSum._sum.quantityDelta ?? 0).toBe(drvBal);
     }
 
-    // Frontera estricta Ola 3B: 0 escrituras en tablas de Comisiones ni Caja/Pagos
-    expect(await prisma.commissionEntry.count()).toBe(commEntriesBefore);
+    // Ola 3B: la entrega STANDARD_ORDER devengó exactamente 1 comisión (solo por el cilindro comisionable);
+    // DAMAGED_REPLACEMENT devengó 0 comisiones; 0 escrituras en liquidaciones ni Caja/Pagos.
+    expect(await prisma.commissionEntry.count()).toBe(commEntriesBefore + 1);
+    expect(
+      await prisma.commissionEntry.count({
+        where: { establishmentId: sutiabaId, deliveryId: stdDeliveryId },
+      }),
+    ).toBe(1);
+    expect(
+      await prisma.commissionEntry.count({
+        where: { establishmentId: sutiabaId, deliveryId: repDeliveryId },
+      }),
+    ).toBe(0);
     expect(await prisma.commissionSettlement.count()).toBe(commSettleBefore);
     expect(await prisma.commissionAdjustment.count()).toBe(commAdjBefore);
     expect(await prisma.payment.count()).toBe(paymentsBefore);

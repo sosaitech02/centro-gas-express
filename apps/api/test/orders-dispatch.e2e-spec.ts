@@ -954,14 +954,22 @@ describe('Ola 2B.1 — OrdersModule y Despacho Operativo / Motorizado (PostgreSQ
     expect(typeof historyRes.body.summary.avgTotalDurationSeconds).toBe('number');
     expect(typeof historyRes.body.summary.avgTransitDurationSeconds).toBe('number');
 
-    // Custodia liquidada en Ola 3A (DELIVERED_TO_CUSTOMER + EMPTY_COLLECTED) y frontera estricta Ola 3B (cero comisiones/pagos)
+    // Custodia liquidada en Ola 3A (DELIVERED_TO_CUSTOMER + EMPTY_COLLECTED) y comisión devengada en Ola 3B (10 % estándar; 0 pagos hasta Caja)
     expect(
       await prisma.driverCustodyMovement.count({
         where: { establishmentId: sutiabaId, deliveryId },
       }),
     ).toBe(2);
-    expect(await prisma.commissionEntry.count({ where: { establishmentId: sutiabaId } })).toBe(0);
-    expect(await prisma.payment.count({ where: { establishmentId: sutiabaId } })).toBe(0);
+    const accruedEntries = await prisma.commissionEntry.findMany({
+      where: { establishmentId: sutiabaId, deliveryId },
+      select: { amountNio: true, status: true },
+    });
+    expect(accruedEntries).toHaveLength(1);
+    expect(accruedEntries[0].status).toBe('ACCRUED');
+    expect(Number(accruedEntries[0].amountNio.toFixed(2))).toBeGreaterThan(0);
+    expect(
+      await prisma.payment.count({ where: { establishmentId: sutiabaId, orderId } }),
+    ).toBe(0);
   });
 
   it('3.2 flujo FAILED exige motivo obligatorio y permite re-despacho posterior', async () => {

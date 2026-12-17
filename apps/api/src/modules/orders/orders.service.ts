@@ -7,6 +7,7 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import {
+  Currency,
   DeliveryStatus,
   DeliveryType,
   DriverCustodyMovementType,
@@ -14,6 +15,7 @@ import {
   OrderSourceChannel,
   OrderStatus,
   PaymentMethod,
+  PaymentStatus,
   Prisma,
   SaleMode,
   UserRole,
@@ -199,6 +201,27 @@ const ORDER_DETAIL_SELECT = {
     },
     orderBy: { changedAt: 'asc' },
   },
+  payments: {
+    where: { status: PaymentStatus.RECORDED },
+    orderBy: { recordedAt: 'desc' },
+    take: 1,
+    select: {
+      id: true,
+      cashSessionId: true,
+      paymentMethod: true,
+      currency: true,
+      amountOriginal: true,
+      exchangeRateApplied: true,
+      amountNio: true,
+      changeNio: true,
+      posReference: true,
+      status: true,
+      recordedAt: true,
+      recordedByUser: {
+        select: { id: true, fullName: true, role: true },
+      },
+    },
+  },
 } satisfies Prisma.OrderSelect;
 
 type SelectedOrder = Prisma.OrderGetPayload<{
@@ -215,6 +238,21 @@ export interface OrderDetailView {
   expectedTenderAmount: string | null;
   expectedExchangeRateSnapshot: string | null;
   expectedChangeNio: string | null;
+  isPaid: boolean;
+  payment: {
+    id: string;
+    cashSessionId: string | null;
+    paymentMethod: PaymentMethod;
+    currency: Currency;
+    amountOriginal: string;
+    exchangeRateApplied: string | null;
+    amountNio: string;
+    changeNio: string;
+    posReference: string | null;
+    status: PaymentStatus;
+    recordedAt: Date;
+    recordedByUser: { id: string; fullName: string; role: UserRole };
+  } | null;
   cylinderLoad: number;
   customerId: string;
   locationId: string;
@@ -369,6 +407,25 @@ export class OrdersService {
       ...(query.customerId ? { customerId: query.customerId } : {}),
       ...(query.sourceChannel ? { sourceChannel: query.sourceChannel } : {}),
       ...(dateRange ? { createdAt: dateRange } : {}),
+      ...(query.paymentStatus === 'PAID'
+        ? {
+            payments: {
+              some: {
+                establishmentId,
+                status: PaymentStatus.RECORDED,
+              },
+            },
+          }
+        : query.paymentStatus === 'UNPAID'
+          ? {
+              payments: {
+                none: {
+                  establishmentId,
+                  status: PaymentStatus.RECORDED,
+                },
+              },
+            }
+          : {}),
     };
 
     if (actor.role === UserRole.DRIVER) {
@@ -1633,6 +1690,8 @@ export class OrdersService {
           d.status === DeliveryStatus.IN_TRANSIT,
       ) ?? null;
 
+    const recordedPayment = row.payments[0] ?? null;
+
     return {
       id: row.id,
       orderNumber: row.orderNumber,
@@ -1648,6 +1707,25 @@ export class OrdersService {
         : null,
       expectedChangeNio: row.expectedChangeNio
         ? row.expectedChangeNio.toFixed(2)
+        : null,
+      isPaid: recordedPayment !== null,
+      payment: recordedPayment
+        ? {
+            id: recordedPayment.id,
+            cashSessionId: recordedPayment.cashSessionId,
+            paymentMethod: recordedPayment.paymentMethod,
+            currency: recordedPayment.currency,
+            amountOriginal: recordedPayment.amountOriginal.toFixed(2),
+            exchangeRateApplied: recordedPayment.exchangeRateApplied
+              ? recordedPayment.exchangeRateApplied.toFixed(4)
+              : null,
+            amountNio: recordedPayment.amountNio.toFixed(2),
+            changeNio: recordedPayment.changeNio.toFixed(2),
+            posReference: recordedPayment.posReference,
+            status: recordedPayment.status,
+            recordedAt: recordedPayment.recordedAt,
+            recordedByUser: recordedPayment.recordedByUser,
+          }
         : null,
       cylinderLoad,
       customerId: row.customerId,

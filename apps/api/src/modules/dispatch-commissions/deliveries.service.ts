@@ -7,6 +7,7 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import {
+  CommissionEntryStatus,
   DeliveryStatus,
   DeliveryType,
   DriverCustodyMovementType,
@@ -24,6 +25,10 @@ import {
   CustodyService,
   type ReplacementItemInput,
 } from '../inventory-purchasing/custody.service';
+import {
+  CommissionsService,
+  type AccruedDeliveryCommissionSummary,
+} from './commissions.service';
 import { DriversService, type DispatchRequestMeta } from './drivers.service';
 import type {
   AssignDeliveryDto,
@@ -98,6 +103,18 @@ const DELIVERY_SELECT = {
     },
     orderBy: { createdAt: 'asc' },
   },
+  commissionEntries: {
+    select: {
+      id: true,
+      driverId: true,
+      amountNio: true,
+      status: true,
+      rateSnapshot: true,
+      weightSnapshot: true,
+      commissionableBaseNio: true,
+      poolAmountNio: true,
+    },
+  },
   order: {
     select: {
       id: true,
@@ -139,6 +156,7 @@ const DELIVERY_SELECT = {
           quantity: true,
           unitPriceNioSnapshot: true,
           lineTotalNio: true,
+          isCommissionableSnapshot: true,
           product: {
             select: {
               sku: true,
@@ -237,6 +255,13 @@ export interface DeliveryView {
     sizeLabel: string | null;
     quantity: number;
   }> | null;
+  myCommission?: {
+    id: string;
+    amountNio: string;
+    status: CommissionEntryStatus;
+    rateSnapshot: string;
+    weightSnapshot: string;
+  } | null;
   updatedAt: Date;
 }
 
@@ -265,6 +290,7 @@ export class DeliveriesService {
     private readonly audit: AuditService,
     private readonly driversService: DriversService,
     private readonly custodyService: CustodyService,
+    private readonly commissionsService: CommissionsService,
   ) {}
 
   async assign(
@@ -1189,8 +1215,41 @@ export class DeliveriesService {
       }
     }
 
+    const [pendingCommAgg, settledCommAgg] = await Promise.all([
+      this.prisma.commissionEntry.aggregate({
+        where: {
+          establishmentId,
+          driverId: driver.id,
+          status: {
+            in: [CommissionEntryStatus.ACCRUED, CommissionEntryStatus.PENDING],
+          },
+          ...(dateRange ? { accruedAt: dateRange } : {}),
+        },
+        _sum: { amountNio: true },
+      }),
+      this.prisma.commissionEntry.aggregate({
+        where: {
+          establishmentId,
+          driverId: driver.id,
+          status: CommissionEntryStatus.SETTLED,
+          ...(dateRange ? { accruedAt: dateRange } : {}),
+        },
+        _sum: { amountNio: true },
+      }),
+    ]);
+
+    const pendingCommNio = (
+      pendingCommAgg._sum.amountNio ?? new Prisma.Decimal('0.00')
+    ).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+    const settledCommNio = (
+      settledCommAgg._sum.amountNio ?? new Prisma.Decimal('0.00')
+    ).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+    const totalCommNio = pendingCommNio
+      .plus(settledCommNio)
+      .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+
     return {
-      data: rows.map((row) => this.mapDelivery(row)),
+      data: rows.map((row) => this.mapDelivery(row, driver.id)),
       summary: {
         driverId: driver.id,
         driverCode: driver.driverCode,
@@ -1204,6 +1263,9 @@ export class DeliveriesService {
           durationSamples > 0 ? Math.round(sumTotalSec / durationSamples) : null,
         avgTransitDurationSeconds:
           durationSamples > 0 ? Math.round(sumTransitSec / durationSamples) : null,
+        pendingCommissionNio: pendingCommNio.toFixed(2),
+        settledCommissionNio: settledCommNio.toFixed(2),
+        totalCommissionNio: totalCommNio.toFixed(2),
       },
       meta: {
         page,
@@ -1231,6 +1293,7 @@ export class DeliveriesService {
       });
     }
 
+    let viewerDriverId: string | undefined;
     if (actor.role === UserRole.DRIVER) {
       const driver = await this.resolveAuthenticatedDriver(
         this.prisma,
@@ -1244,9 +1307,10 @@ export class DeliveriesService {
           message: 'Solo puedes consultar entregas en las que estás asignado.',
         });
       }
+      viewerDriverId = driver.id;
     }
 
-    return { data: this.mapDelivery(row) };
+    return { data: this.mapDelivery(row, viewerDriverId) };
   }
 
   async transition(
@@ -1318,6 +1382,7 @@ export class DeliveriesService {
           });
         }
 
+        let viewerDriverId: string | undefined;
         if (actor.role === UserRole.DRIVER) {
           const driver = await this.resolveAuthenticatedDriver(
             tx,
@@ -1334,6 +1399,7 @@ export class DeliveriesService {
                 'No tienes autorización para actualizar una entrega asignada a otro motorizado.',
             });
           }
+          viewerDriverId = driver.id;
         }
 
         // Máquina de estados estricta
@@ -1378,6 +1444,7 @@ export class DeliveriesService {
           balanceBefore: number;
           balanceAfter: number;
         }> = [];
+        let accruedCommission: AccruedDeliveryCommissionSummary | null = null;
 
         if (toStatus === DeliveryStatus.IN_TRANSIT) {
           deliveryUpdate = {
@@ -1420,8 +1487,8 @@ export class DeliveriesService {
             participantRole: p.participantRole,
           }));
 
-          // Impacto atómico de Custodia / Kardex (Ola 3A).
-          // Frontera estricta Ola 3B: cero escrituras en commission_entries ni payments/cash_*.
+          // Impacto atómico de Custodia / Kardex (Ola 3A) y devengo atómico de Comisiones (Ola 3B).
+          // DAMAGED_REPLACEMENT jamás genera venta ni comisión (PROP-OQ-004 P-05 / DEC-007).
           if (isReplacement) {
             const custodyApplied =
               await this.custodyService.completeDamagedReplacementTx(
@@ -1513,6 +1580,31 @@ export class DeliveriesService {
           });
         }
 
+        // Devengo atómico e idempotente de comisiones únicamente en entregas STANDARD_ORDER -> DELIVERED
+        if (toStatus === DeliveryStatus.DELIVERED && !isReplacement) {
+          accruedCommission =
+            await this.commissionsService.accrueForDeliveredStandardOrderTx(tx, {
+              establishmentId,
+              actor,
+              deliveryId: existing.id,
+              deliveryType: existing.deliveryType,
+              orderId: existing.orderId,
+              orderNumber: existing.order.orderNumber,
+              items: existing.order.items.map((item) => ({
+                lineTotalNio: item.lineTotalNio,
+                isCommissionableSnapshot: item.isCommissionableSnapshot,
+              })),
+              participants: existing.participants.map((p) => ({
+                id: p.id,
+                driverId: p.driverId,
+                participantRole: p.participantRole,
+                weight: p.weight,
+              })),
+              now,
+              meta,
+            });
+        }
+
         await tx.orderStatusHistory.create({
           data: {
             establishmentId,
@@ -1529,7 +1621,7 @@ export class DeliveriesService {
           where: { id: existing.id },
           select: DELIVERY_SELECT,
         });
-        const mapped = this.mapDelivery(updated);
+        const mapped = this.mapDelivery(updated, viewerDriverId);
 
         await this.audit.record(
           {
@@ -1555,6 +1647,18 @@ export class DeliveriesService {
               ...(computedDurations ?? {}),
               ...(appliedCustodyMovements.length > 0
                 ? { custodyMovements: appliedCustodyMovements }
+                : {}),
+              ...(accruedCommission?.accrued
+                ? {
+                    commissionAccrual: {
+                      commissionRuleId: accruedCommission.commissionRuleId,
+                      rateSnapshot: accruedCommission.rateSnapshot,
+                      commissionableBaseNio:
+                        accruedCommission.commissionableBaseNio,
+                      poolAmountNio: accruedCommission.poolAmountNio,
+                      entriesCount: accruedCommission.entries.length,
+                    },
+                  }
                 : {}),
             },
             metadata: {
@@ -1682,7 +1786,10 @@ export class DeliveriesService {
     return driver;
   }
 
-  private mapDelivery(row: SelectedDelivery): DeliveryView {
+  private mapDelivery(
+    row: SelectedDelivery,
+    viewerDriverId?: string,
+  ): DeliveryView {
     let totalDurationSeconds: number | null = null;
     let transitDurationSeconds: number | null = null;
 
@@ -1791,6 +1898,24 @@ export class DeliveriesService {
         weight: p.weight.toFixed(4),
       })),
       replacementItems,
+      ...(viewerDriverId
+        ? {
+            myCommission: (() => {
+              const entry = row.commissionEntries.find(
+                (c) => c.driverId === viewerDriverId,
+              );
+              return entry
+                ? {
+                    id: entry.id,
+                    amountNio: entry.amountNio.toFixed(2),
+                    status: entry.status,
+                    rateSnapshot: entry.rateSnapshot.toFixed(4),
+                    weightSnapshot: entry.weightSnapshot.toFixed(4),
+                  }
+                : null;
+            })(),
+          }
+        : {}),
       updatedAt: row.updatedAt,
     };
   }
