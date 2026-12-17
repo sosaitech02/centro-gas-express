@@ -68,3 +68,23 @@ export function getManaguaTodayIso(offsetDays = 0): string {
   const d = parts.find((p) => p.type === 'day')?.value ?? '01';
   return `${y}-${m}-${d}`;
 }
+
+/**
+ * Devuelve la fecha máxima entre hoy en Managua y hoy en UTC (YYYY-MM-DD).
+ * Evita que entregas registradas después de las 18:00 hora local (UTC-6)
+ * queden fuera de un corte filtrado por fecha UTC inclusiva en el servidor.
+ */
+export function getUtcSafeTodayIso(): string {
+  const managua = getManaguaTodayIso();
+  const utc = new Date().toISOString().slice(0, 10);
+  return utc > managua ? utc : managua;
+}
+
+/** Formatea una fecha calendario YYYY-MM-DD como DD/MM/AAAA sin desplazamiento horario. */
+export function formatCalendarDate(yyyyMmDd: string | null | undefined): string {
+  if (!yyyyMmDd) return '—';
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(yyyyMmDd.trim());
+  if (!match) return formatOperationalDate(yyyyMmDd);
+  const [, year, month, day] = match;
+  return `${day}/${month}/${year}`;
+}

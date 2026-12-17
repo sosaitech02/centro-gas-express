@@ -23,6 +23,17 @@ const ACTION_LABELS: Record<string, string> = {
   LOGOUT: 'Cierre de sesión',
   REFRESH_TOKEN_REUSE_DETECTED: 'Sesión bloqueada por seguridad',
   SECURITY_PRIVILEGE_ESCALATION_BLOCKED: 'Intento de acceso no autorizado bloqueado',
+  COMMISSION_ACCRUED: 'Comisión devengada',
+  COMMISSION_SETTLEMENT_PREPARED: 'Pre-liquidación preparada',
+  COMMISSION_SETTLED: 'Liquidación aprobada',
+  COMMISSION_SETTLEMENT_VOIDED: 'Pre-liquidación anulada',
+  COMMISSION_ADJUSTED: 'Nota de ajuste de comisión',
+  CASH_SESSION_OPENED: 'Sesión de caja abierta',
+  CASH_SESSION_CLOSED: 'Cierre físico de caja',
+  PAYMENT_RECORDED: 'Cobro registrado',
+  PAYMENT_VOIDED: 'Cobro anulado',
+  CASH_MOVEMENT_RECORDED: 'Movimiento de efectivo',
+  DRIVER_CASH_SETTLEMENT_RECORDED: 'Rendición de motorizado',
 };
 
 const ENTITY_LABELS: Record<string, string> = {
@@ -30,6 +41,13 @@ const ENTITY_LABELS: Record<string, string> = {
   refresh_token: 'Sesión',
   driver: 'Motorizado',
   establishment: 'Establecimiento',
+  commission_entry: 'Comisión',
+  commission_settlement: 'Liquidación',
+  commission_adjustment: 'Ajuste de comisión',
+  cash_session: 'Sesión de caja',
+  payment: 'Cobro',
+  cash_movement: 'Movimiento de caja',
+  driver_cash_settlement: 'Rendición de motorizado',
 };
 
 const ROLE_DISPLAY: Record<string, string> = {

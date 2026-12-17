@@ -887,6 +887,25 @@ export interface OrderStatusHistoryItem {
   };
 }
 
+export type Currency = 'NIO' | 'USD';
+
+export type PaymentStatus = 'RECORDED' | 'VOIDED';
+
+export interface OrderRecordedPaymentSummary {
+  id: string;
+  cashSessionId: string | null;
+  paymentMethod: PaymentMethod;
+  currency: Currency;
+  amountOriginal: string;
+  exchangeRateApplied: string | null;
+  amountNio: string;
+  changeNio: string;
+  posReference: string | null;
+  status: PaymentStatus;
+  recordedAt: string;
+  recordedByUser: { id: string; fullName: string; role: UserRole };
+}
+
 export interface OrderDetailItem {
   id: string;
   orderNumber: string;
@@ -897,6 +916,8 @@ export interface OrderDetailItem {
   expectedTenderAmount: string | null;
   expectedExchangeRateSnapshot: string | null;
   expectedChangeNio: string | null;
+  isPaid: boolean;
+  payment: OrderRecordedPaymentSummary | null;
   cylinderLoad: number;
   customerId: string;
   locationId: string;
@@ -962,6 +983,7 @@ export interface OrderListParams {
   dateFrom?: string;
   dateTo?: string;
   search?: string;
+  paymentStatus?: 'PAID' | 'UNPAID' | '';
 }
 
 export interface CreateOrderInput {
@@ -1075,6 +1097,13 @@ export interface DeliveryDetailItem {
   }>;
   participants: DeliveryParticipantView[];
   replacementItems?: DeliveryReplacementItemView[] | null;
+  myCommission?: {
+    id: string;
+    amountNio: string;
+    status: CommissionEntryStatus;
+    rateSnapshot: string;
+    weightSnapshot: string;
+  } | null;
   updatedAt: string;
 }
 
@@ -1089,6 +1118,9 @@ export interface DriverMyDeliveriesSummary {
   deliveredItemsCount: number;
   avgTotalDurationSeconds: number | null;
   avgTransitDurationSeconds: number | null;
+  pendingCommissionNio: string;
+  settledCommissionNio: string;
+  totalCommissionNio: string;
 }
 
 export interface DriverMyDeliveriesEnvelope
@@ -1500,4 +1532,406 @@ export interface CreatePurchaseInput {
     emptiesReturnedToSupplier?: number;
     unitCostNio: string;
   }>;
+}
+
+// ============================================================================
+// Ola 3B — Comisiones y Liquidaciones (SCR-13) + Caja Multimoneda y Cierre Físico (SCR-14A/14B)
+// ============================================================================
+
+export type CommissionEntryStatus =
+  | 'ACCRUED'
+  | 'PENDING'
+  | 'SETTLED'
+  | 'ADJUSTED'
+  | 'VOIDED';
+
+export type CommissionSettlementStatus = 'DRAFT' | 'SETTLED' | 'VOIDED';
+
+export type CashSessionStatus = 'OPEN' | 'CLOSED';
+
+export type CashMovementType =
+  | 'PAYMENT_IN'
+  | 'DRIVER_SETTLEMENT_IN'
+  | 'COMMISSION_PAYOUT_OUT'
+  | 'EXPENSE_OUT'
+  | 'AUTHORIZED_ADJUSTMENT';
+
+export type CashDirection = 'IN' | 'OUT';
+
+export interface CommissionEntryItem {
+  id: string;
+  deliveryId: string;
+  orderId: string;
+  orderNumber: string;
+  orderTotalNio: string;
+  customerName: string;
+  deliveredAt: string | null;
+  driverId: string;
+  driverCode: string;
+  driverFullName: string;
+  commissionRuleId: string;
+  participantRole: ParticipantRole;
+  rateSnapshot: string;
+  commissionableBaseNio: string;
+  poolAmountNio: string;
+  weightSnapshot: string;
+  amountNio: string;
+  status: CommissionEntryStatus;
+  settlementId: string | null;
+  settlementNumber: string | null;
+  settlementStatus: CommissionSettlementStatus | null;
+  accruedAt: string;
+}
+
+export interface CommissionEntriesSummary {
+  pendingToSettleCount: number;
+  pendingToSettleNio: string;
+  inDraftCount: number;
+  inDraftNio: string;
+  unsettledEntriesCount: number;
+  unsettledTotalNio: string;
+  settledEntriesCount: number;
+  settledTotalNio: string;
+  draftSettlementsCount: number | null;
+  adjustmentsCount: number;
+  adjustmentsTotalNio: string;
+  activeRule: {
+    id: string;
+    rate: string;
+    splitPolicy: string;
+    effectiveFrom: string;
+  } | null;
+}
+
+export interface CommissionEntriesEnvelope
+  extends PaginatedApiEnvelope<CommissionEntryItem> {
+  summary: CommissionEntriesSummary;
+}
+
+export interface ListCommissionEntriesParams {
+  driverId?: string;
+  status?: CommissionEntryStatus | '';
+  settlementId?: string;
+  unsettledOnly?: boolean;
+  dateFrom?: string;
+  dateTo?: string;
+  page?: number;
+  limit?: number;
+}
+
+export interface CommissionSettlementAdjustmentSummary {
+  id: string;
+  driverId: string;
+  commissionEntryId: string | null;
+  settlementId: string | null;
+  amountNio: string;
+  reason: string;
+  approvedByUser: { id: string; fullName: string; role: UserRole };
+  createdAt: string;
+}
+
+export interface CommissionSettlementItem {
+  id: string;
+  settlementNumber: string;
+  driverId: string;
+  driver: {
+    id: string;
+    driverCode: string;
+    fullName: string;
+  };
+  periodStart: string;
+  periodEnd: string;
+  totalEntriesNio: string;
+  totalAdjustmentsNio: string;
+  netPayableNio: string;
+  status: CommissionSettlementStatus;
+  preparedByUser: { id: string; fullName: string; role: UserRole };
+  preparedAt: string;
+  settledByUser: { id: string; fullName: string; role: UserRole } | null;
+  settledAt: string | null;
+  entriesCount: number;
+  entries: CommissionEntryItem[];
+  adjustments: CommissionSettlementAdjustmentSummary[];
+}
+
+export interface ListCommissionSettlementsParams {
+  driverId?: string;
+  status?: CommissionSettlementStatus | '';
+  dateFrom?: string;
+  dateTo?: string;
+  page?: number;
+  limit?: number;
+}
+
+export interface CommissionAdjustmentItem {
+  id: string;
+  driverId: string;
+  driver: {
+    id: string;
+    driverCode: string;
+    fullName: string;
+  };
+  commissionEntryId: string | null;
+  commissionEntry: {
+    id: string;
+    orderId: string;
+    orderNumber: string;
+    amountNio: string;
+  } | null;
+  settlementId: string | null;
+  settlement: {
+    id: string;
+    settlementNumber: string;
+    status: CommissionSettlementStatus;
+  } | null;
+  amountNio: string;
+  reason: string;
+  approvedByUser: { id: string; fullName: string; role: UserRole };
+  createdAt: string;
+}
+
+export interface ListCommissionAdjustmentsParams {
+  driverId?: string;
+  settlementId?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  page?: number;
+  limit?: number;
+}
+
+export interface PrepareCommissionSettlementInput {
+  driverId: string;
+  periodStart: string;
+  periodEnd: string;
+  entryIds?: string[];
+  adjustmentIds?: string[];
+}
+
+export interface CreateCommissionAdjustmentInput {
+  driverId: string;
+  commissionEntryId?: string;
+  settlementId?: string;
+  amountNio: string;
+  reason: string;
+}
+
+export interface CashRegisterItem {
+  id: string;
+  code: string;
+  name: string;
+  isActive: boolean;
+  createdAt: string;
+  openSession: {
+    id: string;
+    status: CashSessionStatus;
+    openingCashNio: string;
+    openingCashUsd: string;
+    openedAt: string;
+    openedByUser: { id: string; fullName: string; role: UserRole };
+  } | null;
+}
+
+export interface CashRegistersEnvelope {
+  data: CashRegisterItem[];
+  activeExchangeRate: {
+    id: string;
+    fromCurrency: string;
+    toCurrency: string;
+    rate: string;
+    effectiveFrom: string;
+  } | null;
+  requestId?: string;
+}
+
+export interface CashSessionItem {
+  id: string;
+  cashRegisterId: string;
+  cashRegister: {
+    id: string;
+    code: string;
+    name: string;
+    isActive: boolean;
+  };
+  status: CashSessionStatus;
+  openingCashNio: string;
+  openingCashUsd: string;
+  expectedCashNio: string;
+  expectedCashUsd: string;
+  expectedDebitPosNio: string;
+  expectedDebitPosUsd: string;
+  expectedConsolidatedNio: string | null;
+  countedCashNio: string | null;
+  countedCashUsd: string | null;
+  countedDebitPosNio: string | null;
+  countedDebitPosUsd: string | null;
+  closingExchangeRateSnapshot: string | null;
+  consolidatedTotalNio: string | null;
+  differenceNio: string | null;
+  differenceCashNio: string | null;
+  differenceCashUsd: string | null;
+  differenceDebitPosNio: string | null;
+  differenceDebitPosUsd: string | null;
+  activeExchangeRate: {
+    id: string;
+    rate: string;
+    effectiveFrom: string;
+  } | null;
+  openedByUser: { id: string; fullName: string; role: UserRole };
+  closedByUser: { id: string; fullName: string; role: UserRole } | null;
+  openedAt: string;
+  closedAt: string | null;
+  notes: string | null;
+  counts: {
+    paymentsCount: number;
+    voidedPaymentsCount: number;
+    movementsCount: number;
+    driverSettlementsCount: number;
+  };
+  pendingUnpaidDeliveredOrdersCount?: number;
+}
+
+export interface OpenCashSessionInput {
+  cashRegisterId: string;
+  openingCashNio: string;
+  openingCashUsd: string;
+  notes?: string | null;
+}
+
+export interface CloseCashSessionInput {
+  countedCashNio: string;
+  countedCashUsd: string;
+  countedDebitPosNio: string;
+  countedDebitPosUsd: string;
+  notes?: string | null;
+}
+
+export interface ListCashSessionsParams {
+  cashRegisterId?: string;
+  status?: CashSessionStatus | '';
+  dateFrom?: string;
+  dateTo?: string;
+  page?: number;
+  limit?: number;
+}
+
+export interface PaymentItem {
+  id: string;
+  paymentId: string;
+  orderId: string;
+  orderNumber: string;
+  orderStatus: OrderStatus;
+  customerName: string;
+  orderTotalNio: string;
+  cashSessionId: string | null;
+  driverCashSettlementId: string | null;
+  paymentMethod: PaymentMethod;
+  currency: Currency;
+  amountOriginal: string;
+  exchangeRateId: string | null;
+  exchangeRateApplied: string | null;
+  amountNio: string;
+  changeNio: string;
+  posReference: string | null;
+  status: PaymentStatus;
+  recordedByUser: { id: string; fullName: string; role: UserRole };
+  recordedAt: string;
+}
+
+export interface RecordPaymentInput {
+  orderId: string;
+  cashSessionId: string;
+  paymentMethod: PaymentMethod;
+  currency?: Currency;
+  amountOriginal?: string;
+  posReference?: string | null;
+  driverCashSettlementId?: string;
+}
+
+export interface ListPaymentsParams {
+  cashSessionId?: string;
+  orderId?: string;
+  paymentMethod?: PaymentMethod | '';
+  status?: PaymentStatus | '';
+  dateFrom?: string;
+  dateTo?: string;
+  search?: string;
+  page?: number;
+  limit?: number;
+}
+
+export interface CashMovementItem {
+  id: string;
+  cashSessionId: string;
+  movementType: CashMovementType;
+  currency: Currency;
+  amountOriginal: string;
+  exchangeRateApplied: string | null;
+  amountNio: string;
+  direction: CashDirection;
+  referenceType: string | null;
+  referenceId: string | null;
+  notes: string | null;
+  createdByUser: { id: string; fullName: string; role: UserRole };
+  createdAt: string;
+}
+
+export interface CreateCashMovementInput {
+  cashSessionId: string;
+  movementType: Exclude<CashMovementType, 'PAYMENT_IN'>;
+  currency: Currency;
+  direction: CashDirection;
+  amountOriginal: string;
+  notes: string;
+}
+
+export interface ListCashMovementsParams {
+  cashSessionId?: string;
+  movementType?: CashMovementType | '';
+  currency?: Currency | '';
+  page?: number;
+  limit?: number;
+}
+
+export interface DriverCashSettlementItem {
+  id: string;
+  cashSessionId: string;
+  driverId: string;
+  driver: {
+    id: string;
+    driverCode: string;
+    fullName: string;
+  };
+  receivedCashNio: string;
+  receivedCashUsd: string;
+  receivedPosVouchersNio: string;
+  receivedPosVouchersUsd: string;
+  settledByUser: { id: string; fullName: string; role: UserRole };
+  settledAt: string;
+  notes: string | null;
+  payments: Array<{
+    id: string;
+    orderId: string;
+    orderNumber: string;
+    paymentMethod: PaymentMethod;
+    amountOriginal: string;
+    amountNio: string;
+  }>;
+}
+
+export interface CreateDriverCashSettlementInput {
+  cashSessionId: string;
+  driverId: string;
+  receivedCashNio: string;
+  receivedCashUsd: string;
+  receivedPosVouchersNio: string;
+  receivedPosVouchersUsd: string;
+  paymentIds?: string[];
+  notes?: string | null;
+}
+
+export interface ListDriverCashSettlementsParams {
+  cashSessionId?: string;
+  driverId?: string;
+  page?: number;
+  limit?: number;
 }

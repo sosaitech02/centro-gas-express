@@ -31,13 +31,14 @@ function shiftDecimal(value: string, places: number): string {
   return `${negative ? '-' : ''}${outInt}${outFrac ? `.${outFrac}` : ''}`;
 }
 
-/** Garantiza exactamente `decimals` decimales (rellena con ceros, no redondea). */
+/** Garantiza exactamente `decimals` decimales (soporta signo negativo opcional; no redondea). */
 export function formatFixed(value: string, decimals: number): string {
   const trimmed = value.trim();
-  if (!/^\d+(\.\d+)?$/.test(trimmed)) return trimmed;
-  const [intPart, fracRaw = ''] = trimmed.split('.');
+  const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(trimmed);
+  if (!match) return trimmed;
+  const [, sign, intPart, fracRaw = ''] = match;
   const frac = (fracRaw + '0'.repeat(decimals)).slice(0, decimals);
-  return `${intPart}.${frac}`;
+  return `${sign}${intPart}.${frac}`;
 }
 
 /** Tasa decimal (0.1000) → porcentaje editable (10.00). */
@@ -71,10 +72,49 @@ function groupThousands(intPart: string): string {
   return intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
 
-/** Monto NIO con prefijo, separador de miles y 2 decimales (C$ 2,100.00). */
+/** Monto NIO con prefijo, separador de miles y 2 decimales (C$ 2,100.00 o -C$ 20.00). */
 export function formatNio(amount: string): string {
-  const [intPart, frac] = formatFixed(amount, 2).split('.');
-  return `C$ ${groupThousands(intPart)}.${frac}`;
+  const fixed = formatFixed(amount, 2);
+  const negative = fixed.startsWith('-');
+  const unsigned = negative ? fixed.slice(1) : fixed;
+  const [intPart, frac = '00'] = unsigned.split('.');
+  return `${negative ? '-' : ''}C$ ${groupThousands(intPart)}.${frac}`;
+}
+
+/** Monto NIO con signo explícito (+C$ / -C$) útil para diferencias y notas de ajuste. */
+export function formatSignedNio(amount: string): string {
+  const cents = signedToCents(amount);
+  if (cents === 0n) return 'C$ 0.00';
+  const sign = cents > 0n ? '+' : '-';
+  const absStr = centsToNioString(cents < 0n ? -cents : cents);
+  const [intPart, frac = '00'] = absStr.split('.');
+  return `${sign}C$ ${groupThousands(intPart)}.${frac}`;
+}
+
+/** Monto USD con código USD, separador de miles y 2 decimales (USD 20.00 o -USD 5.00). */
+export function formatUsdCode(amount: string): string {
+  const fixed = formatFixed(amount, 2);
+  const negative = fixed.startsWith('-');
+  const unsigned = negative ? fixed.slice(1) : fixed;
+  const [intPart, frac = '00'] = unsigned.split('.');
+  return `${negative ? '-' : ''}USD ${groupThousands(intPart)}.${frac}`;
+}
+
+/** Monto USD con signo explícito (+USD / -USD) para diferencias de arqueo. */
+export function formatSignedUsdCode(amount: string): string {
+  const cents = signedToCents(amount);
+  if (cents === 0n) return 'USD 0.00';
+  const sign = cents > 0n ? '+' : '-';
+  const absStr = centsToNioString(cents < 0n ? -cents : cents);
+  const [intPart, frac = '00'] = absStr.split('.');
+  return `${sign}USD ${groupThousands(intPart)}.${frac}`;
+}
+
+/** Valida un monto decimal con signo opcional y hasta 2 decimales (para notas de ajuste). */
+export function parseSignedNioAmountInput(input: string): string | null {
+  const trimmed = input.trim();
+  if (!/^-?\d+(\.\d{1,2})?$/.test(trimmed)) return null;
+  return formatFixed(trimmed, 2);
 }
 
 /** Tipo de cambio USD→NIO con separador de miles y 4 decimales (C$ 36.6200). */
@@ -111,12 +151,19 @@ export function percentToHundredths(input: string): bigint | null {
   return BigInt(intPart) * 100n + BigInt(frac);
 }
 
+/** Convierte un string decimal con signo opcional y hasta 2 decimales a centavos exactos (BigInt). */
+function signedToCents(amount: string): bigint {
+  const clean = formatFixed(amount, 2);
+  const match = /^(-?)(\d+)\.(\d{2})$/.exec(clean);
+  if (!match) return 0n;
+  const [, sign, intPart, fracPart] = match;
+  const abs = BigInt(intPart) * 100n + BigInt(fracPart);
+  return sign === '-' ? -abs : abs;
+}
+
 /** Convierte un string decimal con hasta 2 decimales a centavos exactos (BigInt). */
 function nioToCents(amount: string): bigint {
-  const clean = formatFixed(amount, 2);
-  if (!/^\d+\.\d{2}$/.test(clean)) return 0n;
-  const [intPart, fracPart] = clean.split('.');
-  return BigInt(intPart) * 100n + BigInt(fracPart);
+  return signedToCents(amount);
 }
 
 /** Convierte centavos exactos (BigInt) a string decimal con 2 decimales. */
@@ -143,41 +190,85 @@ export function sumNioAmounts(amounts: string[]): string {
   return centsToNioString(total);
 }
 
-/** Monto USD con prefijo $, separador de miles y 2 decimales ($20.00). */
+/** Monto USD con prefijo $, separador de miles y 2 decimales ($20.00 o -$20.00). */
 export function formatUsd(amount: string): string {
-  const [intPart, frac] = formatFixed(amount, 2).split('.');
-  return `$${groupThousands(intPart)}.${frac}`;
+  const fixed = formatFixed(amount, 2);
+  const negative = fixed.startsWith('-');
+  const unsigned = negative ? fixed.slice(1) : fixed;
+  const [intPart, frac = '00'] = unsigned.split('.');
+  return `${negative ? '-' : ''}$${groupThousands(intPart)}.${frac}`;
+}
+
+/** Suma exacta de dos montos con 2 decimales (a + b) en centavos BigInt. */
+export function addDecimalAmounts(a: string, b: string): string {
+  return centsToNioString(signedToCents(a) + signedToCents(b));
 }
 
 /** Resta exacta de dos montos con 2 decimales (a - b) en centavos BigInt. */
 export function subtractDecimalAmounts(a: string, b: string): string {
-  return centsToNioString(nioToCents(a) - nioToCents(b));
+  return centsToNioString(signedToCents(a) - signedToCents(b));
 }
 
 /** Devuelve true si `a >= b` comparando en centavos exactos (sin punto flotante). */
 export function isDecimalGreaterOrEqual(a: string, b: string): boolean {
-  return nioToCents(a) >= nioToCents(b);
+  return signedToCents(a) >= signedToCents(b);
+}
+
+/** Devuelve true si el monto en centavos exactos es menor a cero. */
+export function isDecimalNegative(amount: string): boolean {
+  return signedToCents(amount) < 0n;
+}
+
+/** Devuelve true si el monto en centavos exactos es exactamente cero. */
+export function isDecimalZero(amount: string): boolean {
+  return signedToCents(amount) === 0n;
 }
 
 /**
- * Convierte un monto USD (2 decimales) a NIO (2 decimales) usando tipo de cambio a 4 decimales
- * con redondeo exacto mitad hacia arriba (ROUND_HALF_UP), igual que Prisma.Decimal en el servidor.
+ * Convierte un monto USD (2 decimales, con signo opcional) a NIO (2 decimales)
+ * usando tipo de cambio a 4 decimales con redondeo exacto mitad hacia arriba (ROUND_HALF_UP).
  */
 export function convertUsdToNioExact(
   usdAmount: string,
   exchangeRate4: string,
 ): string | null {
-  const cleanUsd = parseNioAmountInput(usdAmount);
+  const cleanUsd = parseSignedNioAmountInput(usdAmount);
   if (!cleanUsd) return null;
   const cleanRate = formatFixed(exchangeRate4, 4);
   if (!/^\d+\.\d{4}$/.test(cleanRate)) return null;
 
-  const usdCents = nioToCents(cleanUsd); // escala 10^2
+  const usdCents = signedToCents(cleanUsd); // escala 10^2
+  const negative = usdCents < 0n;
+  const absUsdCents = negative ? -usdCents : usdCents;
   const [rInt, rFrac] = cleanRate.split('.');
   const rateScaled = BigInt(rInt) * 10000n + BigInt(rFrac); // escala 10^4
-  const productScaled6 = usdCents * rateScaled; // escala 10^6
+  const productScaled6 = absUsdCents * rateScaled; // escala 10^6
   // Redondeo ROUND_HALF_UP de 10^6 a 10^2 (divisor 10000n, mitad 5000n)
-  const nioCents = (productScaled6 + 5000n) / 10000n;
-  return centsToNioString(nioCents);
+  const absNioCents = (productScaled6 + 5000n) / 10000n;
+  return centsToNioString(negative ? -absNioCents : absNioCents);
+}
+
+/**
+ * Convierte un monto NIO (2 decimales) a USD (2 decimales) dividiendo entre el tipo de cambio a 4 decimales
+ * con redondeo exacto mitad hacia arriba (ROUND_HALF_UP), para pre-llenar cobros con tarjeta POS en USD.
+ */
+export function convertNioToUsdExact(
+  nioAmount: string,
+  exchangeRate4: string,
+): string | null {
+  const cleanNio = parseNioAmountInput(nioAmount);
+  if (!cleanNio) return null;
+  const cleanRate = formatFixed(exchangeRate4, 4);
+  if (!/^\d+\.\d{4}$/.test(cleanRate)) return null;
+
+  const nioCents = signedToCents(cleanNio); // escala 10^2
+  const [rInt, rFrac] = cleanRate.split('.');
+  const rateScaled = BigInt(rInt) * 10000n + BigInt(rFrac); // escala 10^4
+  if (rateScaled <= 0n) return null;
+
+  // usdCents = round_half_up((nioCents * 10000) / rateScaled)
+  const numerator = nioCents * 10000n;
+  const usdCents = (numerator + rateScaled / 2n) / rateScaled;
+  return centsToNioString(usdCents);
 }
 

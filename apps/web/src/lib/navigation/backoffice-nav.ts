@@ -169,8 +169,8 @@ export const BACKOFFICE_NAV_GROUPS: BackofficeNavGroup[] = [
         group: 'Finanzas y Reportes',
         icon: 'commissions',
         requiredPermission: PERMISSIONS.COMMISSIONS_READ,
-        waveLabel: 'Ola 3',
-        navigable: false,
+        waveLabel: null,
+        navigable: true,
       },
       {
         id: 'cash',
@@ -180,8 +180,8 @@ export const BACKOFFICE_NAV_GROUPS: BackofficeNavGroup[] = [
         group: 'Finanzas y Reportes',
         icon: 'cash',
         requiredPermission: PERMISSIONS.CASH_SESSIONS_OPEN,
-        waveLabel: 'Ola 3',
-        navigable: false,
+        waveLabel: null,
+        navigable: true,
       },
       {
         id: 'cash-close',
@@ -191,8 +191,8 @@ export const BACKOFFICE_NAV_GROUPS: BackofficeNavGroup[] = [
         group: 'Finanzas y Reportes',
         icon: 'cash-close',
         requiredPermission: PERMISSIONS.CASH_SESSIONS_CLOSE,
-        waveLabel: 'Ola 3',
-        navigable: false,
+        waveLabel: null,
+        navigable: true,
       },
       {
         id: 'reports',

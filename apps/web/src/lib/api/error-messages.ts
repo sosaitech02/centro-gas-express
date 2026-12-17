@@ -228,6 +228,94 @@ export function getHumanErrorMessage(
       return 'La selección de cilindros a reponer solo aplica para despachos de reposición por fuga o daño.';
     case 'CUSTODY_ACCESS_DENIED':
       return 'Solo puedes consultar tu propia custodia de cilindros.';
+    case 'ACTIVE_COMMISSION_RULE_NOT_FOUND':
+      return 'No hay una regla de comisión vigente configurada para este establecimiento. Consulta con el Administrador General.';
+    case 'COMMISSION_ACCESS_DENIED':
+      return 'Solo puedes consultar tus propias comisiones y liquidaciones confirmadas.';
+    case 'NO_ELIGIBLE_COMMISSION_ENTRIES':
+      return 'No existen comisiones pendientes de liquidar para este motorizado en el período seleccionado.';
+    case 'COMMISSION_ENTRIES_NOT_ELIGIBLE':
+      return 'Una o más comisiones seleccionadas ya pertenecen a otra liquidación o no corresponden a este motorizado.';
+    case 'COMMISSION_ADJUSTMENTS_NOT_ELIGIBLE':
+      return 'Uno o más ajustes seleccionados ya fueron incluidos en otra liquidación.';
+    case 'SETTLEMENT_NET_PAYABLE_NEGATIVE':
+      return 'El monto neto a pagar de la liquidación no puede ser menor a C$ 0.00.';
+    case 'SETTLEMENT_CONFIRMATION_REQUIRED':
+      return 'Debes confirmar explícitamente la aprobación definitiva de la liquidación.';
+    case 'COMMISSION_SETTLEMENT_NOT_FOUND':
+      return 'No encontramos la liquidación solicitada en este establecimiento.';
+    case 'COMMISSION_SETTLEMENT_ALREADY_SETTLED':
+      return 'Esta liquidación ya fue aprobada y cerrada de forma definitiva.';
+    case 'COMMISSION_SETTLEMENT_VOIDED':
+      return 'Esta pre-liquidación se encuentra anulada y no admite cambios.';
+    case 'COMMISSION_SETTLEMENT_EMPTY':
+      return 'La pre-liquidación no contiene comisiones vinculadas para aprobar.';
+    case 'COMMISSION_ENTRY_ALREADY_FINALIZED':
+      return 'Una o más comisiones del corte ya se encuentran liquidadas o anuladas.';
+    case 'COMMISSION_SETTLEMENT_IMMUTABLE':
+      return 'Una liquidación aprobada es definitiva y no puede anularse. Si necesitas una corrección, registra una nota de ajuste.';
+    case 'COMMISSION_SETTLEMENT_ALREADY_VOIDED':
+      return 'Esta pre-liquidación ya se encuentra anulada.';
+    case 'COMMISSION_ENTRY_NOT_FOUND':
+      return 'No encontramos la comisión seleccionada en este establecimiento.';
+    case 'COMMISSION_ENTRY_DRIVER_MISMATCH':
+      return 'La comisión seleccionada no pertenece al motorizado indicado.';
+    case 'COMMISSION_SETTLEMENT_DRIVER_MISMATCH':
+      return 'La liquidación seleccionada no pertenece al motorizado indicado.';
+    case 'INVALID_ADJUSTMENT_AMOUNT':
+      return 'Ingresa un monto de ajuste distinto de cero con hasta 2 decimales (puede ser positivo o negativo).';
+    case 'CASH_REGISTER_NOT_FOUND':
+      return 'No encontramos la caja seleccionada en este establecimiento.';
+    case 'CASH_REGISTER_INACTIVE':
+      return 'La caja seleccionada se encuentra inactiva y no permite abrir sesión.';
+    case 'CASH_SESSION_ALREADY_OPEN':
+      return 'Ya existe una sesión de caja abierta. Ciérrala antes de abrir una nueva.';
+    case 'CASH_SESSION_NOT_OPEN':
+      return 'No hay una sesión de caja abierta para completar esta operación. Abre una sesión primero.';
+    case 'CASH_SESSION_NOT_FOUND':
+      return 'No encontramos la sesión de caja solicitada.';
+    case 'CASH_SESSION_ALREADY_CLOSED':
+      return 'Esta sesión de caja ya fue cerrada de forma definitiva y no admite nuevos movimientos ni anulaciones.';
+    case 'ORDER_ALREADY_PAID':
+      return 'Este pedido ya tiene un cobro registrado en caja.';
+    case 'ORDER_NOT_ELIGIBLE_FOR_PAYMENT':
+      return 'Solo se pueden cobrar pedidos que ya hayan sido entregados al cliente.';
+    case 'PAYMENT_AMOUNT_INSUFFICIENT':
+      return 'El monto recibido es menor al total del pedido. Verifica la cantidad ingresada.';
+    case 'PAYMENT_METHOD_CURRENCY_MISMATCH':
+      return 'La moneda seleccionada no coincide con el método de pago elegido.';
+    case 'POS_PAYMENT_AMOUNT_MISMATCH':
+      return 'El monto del comprobante de tarjeta no coincide con el total del pedido.';
+    case 'POS_REFERENCE_NOT_APPLICABLE':
+      return 'La referencia del comprobante solo aplica para pagos con tarjeta en terminal POS.';
+    case 'INVALID_POS_REFERENCE_PAN_DETECTED':
+      return 'No ingreses números de tarjeta ni códigos de seguridad. Registra únicamente el número de autorización o comprobante.';
+    case 'INVALID_PAYMENT_AMOUNT':
+    case 'INVALID_ORDER_TOTAL':
+      return 'Ingresa un monto de cobro válido mayor a cero con hasta 2 decimales.';
+    case 'PAYMENT_NOT_FOUND':
+      return 'No encontramos el cobro solicitado en este establecimiento.';
+    case 'PAYMENT_ALREADY_VOIDED':
+      return 'Este cobro ya se encuentra anulado.';
+    case 'INVALID_CASH_MOVEMENT_TYPE':
+      return 'Los cobros de pedidos deben registrarse desde el flujo de Registrar cobro.';
+    case 'INVALID_CASH_MOVEMENT_DIRECTION':
+      return 'El sentido del movimiento (entrada o salida) no corresponde al tipo seleccionado.';
+    case 'INVALID_CASH_MOVEMENT_AMOUNT':
+      return 'Ingresa un monto de movimiento mayor a cero con hasta 2 decimales.';
+    case 'INSUFFICIENT_CASH_IN_SESSION':
+      return 'No hay saldo suficiente en efectivo en esta sesión de caja para registrar la salida solicitada.';
+    case 'EMPTY_DRIVER_CASH_SETTLEMENT':
+      return 'Ingresa al menos un monto mayor a cero en efectivo o comprobantes recibidos del motorizado.';
+    case 'PAYMENTS_NOT_ELIGIBLE_FOR_DRIVER_SETTLEMENT':
+      return 'Uno o más cobros seleccionados ya fueron rendidos o no pertenecen a la sesión activa.';
+    case 'DRIVER_CASH_SETTLEMENT_NOT_FOUND':
+    case 'DRIVER_CASH_SETTLEMENT_SESSION_MISMATCH':
+      return 'La rendición del motorizado seleccionada no corresponde a la sesión de caja activa.';
+    case 'INVALID_OPENING_CASH':
+    case 'INVALID_COUNTED_AMOUNT':
+    case 'INVALID_DRIVER_SETTLEMENT_AMOUNT':
+      return 'Ingresa montos válidos iguales o mayores a cero con hasta 2 decimales.';
     case 'VALIDATION_ERROR':
       return 'Revisa los campos del formulario; algunos datos no tienen el formato correcto.';
     default:

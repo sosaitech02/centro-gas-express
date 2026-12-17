@@ -47,6 +47,7 @@ import {
 import {
   formatExchangeRate,
   formatNio,
+  formatUsdCode,
   formatWeightAsPercent,
 } from '@/lib/format/numbers';
 import { cn } from '@/lib/utils';
@@ -106,6 +107,7 @@ export function OrderDetailView({ orderId }: { orderId: string }) {
   const canDispatchCustodyLoad = hasPermission(
     PERMISSIONS.INVENTORY_DISPATCH_LOAD,
   );
+  const canRecordPayment = hasPermission(PERMISSIONS.PAYMENTS_RECORD);
 
   const [order, setOrder] = React.useState<OrderDetailItem | null>(null);
   const [loading, setLoading] = React.useState(true);
@@ -937,21 +939,123 @@ export function OrderDetailView({ orderId }: { orderId: string }) {
         </Card>
       </div>
 
-      {/* Bloques informativos sobrios de módulos en la siguiente etapa */}
+      {/* Bloques operativos de Cobro en Caja y Reposición por fuga/daño */}
       <div className="grid gap-4 md:grid-cols-2">
-        <div className="flex items-start gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-4 text-xs text-[var(--text-secondary)]">
-          <Banknote
-            className="mt-0.5 h-4 w-4 shrink-0 text-[var(--primary)]"
-            aria-hidden="true"
-          />
-          <div>
-            <p className="font-semibold text-[var(--foreground)]">
-              Cobro y registro en Caja
-            </p>
-            <p className="mt-0.5">
-              El registro de pagos recibidos en efectivo o tarjeta de débito y la conciliación de caja estarán disponibles al habilitar el módulo de Caja y Pagos.
-            </p>
+        <div
+          data-testid="detail-real-payment-card"
+          className="flex flex-col justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 text-xs text-[var(--text-secondary)]"
+        >
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Banknote
+                  className="h-4 w-4 shrink-0 text-[var(--primary)]"
+                  aria-hidden="true"
+                />
+                <p className="font-semibold text-[var(--foreground)]">
+                  Cobro y registro en Caja
+                </p>
+              </div>
+              {order.isPaid && order.payment ? (
+                <Badge variant="success" data-testid="detail-payment-paid-badge">
+                  Cobrado
+                </Badge>
+              ) : order.status === 'DELIVERED' ? (
+                <Badge
+                  variant="warning"
+                  data-testid="detail-payment-pending-badge"
+                >
+                  Pendiente de cobro en Caja
+                </Badge>
+              ) : (
+                <Badge variant="neutral">Sin cobro</Badge>
+              )}
+            </div>
+
+            {order.isPaid && order.payment ? (
+              <dl className="grid grid-cols-2 gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-3">
+                <div>
+                  <dt className="text-[11px] text-[var(--text-secondary)]">
+                    Método real
+                  </dt>
+                  <dd className="mt-0.5 font-semibold text-[var(--foreground)]">
+                    {PAYMENT_METHOD_LABELS[order.payment.paymentMethod]}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[11px] text-[var(--text-secondary)]">
+                    Monto recibido
+                  </dt>
+                  <dd className="cge-num mt-0.5 whitespace-nowrap font-bold text-[var(--foreground)]">
+                    {order.payment.currency === 'USD'
+                      ? formatUsdCode(order.payment.amountOriginal)
+                      : formatNio(order.payment.amountOriginal)}
+                  </dd>
+                </div>
+                {order.payment.exchangeRateApplied ? (
+                  <div>
+                    <dt className="text-[11px] text-[var(--text-secondary)]">
+                      Tipo de cambio aplicado
+                    </dt>
+                    <dd className="cge-num mt-0.5 whitespace-nowrap font-medium text-[var(--foreground)]">
+                      {formatExchangeRate(order.payment.exchangeRateApplied)}
+                    </dd>
+                  </div>
+                ) : null}
+                <div>
+                  <dt className="text-[11px] text-[var(--text-secondary)]">
+                    Vuelto entregado
+                  </dt>
+                  <dd className="cge-num mt-0.5 whitespace-nowrap font-semibold text-[var(--primary)]">
+                    {formatNio(order.payment.changeNio)}
+                  </dd>
+                </div>
+                {order.payment.posReference ? (
+                  <div className="col-span-2">
+                    <dt className="text-[11px] text-[var(--text-secondary)]">
+                      Referencia de comprobante
+                    </dt>
+                    <dd className="cge-num mt-0.5 font-medium text-[var(--foreground)]">
+                      {order.payment.posReference}
+                    </dd>
+                  </div>
+                ) : null}
+                <div className="col-span-2 border-t border-[var(--border-subtle)] pt-2 text-[11px] text-[var(--text-secondary)]">
+                  Registrado por{' '}
+                  <span className="font-medium text-[var(--foreground)]">
+                    {order.payment.recordedByUser.fullName}
+                  </span>{' '}
+                  el {formatOperationalDateTime(order.payment.recordedAt)}
+                </div>
+              </dl>
+            ) : order.status === 'DELIVERED' ? (
+              <p>
+                Este pedido ya fue entregado y está listo para registrar su cobro real en Caja Multimoneda.
+                {order.expectedPaymentMethod
+                  ? ' El formulario se abrirá pre-llenado con la forma de pago prevista.'
+                  : ''}
+              </p>
+            ) : (
+              <p>
+                {order.status === 'CANCELLED'
+                  ? 'Este pedido fue cancelado y no requiere cobro en caja.'
+                  : 'El cobro en caja se habilita una vez que el motorizado confirme la entrega en domicilio.'}
+              </p>
+            )}
           </div>
+
+          {!order.isPaid && order.status === 'DELIVERED' && canRecordPayment ? (
+            <div>
+              <Link
+                href={`/cash?orderId=${order.id}`}
+                data-testid="detail-collect-in-cash-link"
+                className={buttonVariants({ size: 'sm' })}
+              >
+                <Banknote className="h-4 w-4" aria-hidden="true" />
+                <span>Cobrar en Caja</span>
+              </Link>
+            </div>
+          ) : null}
         </div>
 
         <div className="flex flex-col justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 text-xs text-[var(--text-secondary)]">

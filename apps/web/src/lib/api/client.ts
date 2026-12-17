@@ -6,12 +6,22 @@ import {
   type AuditLogItem,
   type AuthSessionData,
   type BrandItem,
+  type CashMovementItem,
+  type CashRegistersEnvelope,
+  type CashSessionItem,
   type CatalogListParams,
   type CatalogProduct,
+  type CloseCashSessionInput,
+  type CommissionAdjustmentItem,
+  type CommissionEntriesEnvelope,
   type CommissionRuleItem,
+  type CommissionSettlementItem,
   type CreateBrandInput,
+  type CreateCashMovementInput,
   type CreateCategoryInput,
+  type CreateCommissionAdjustmentInput,
   type CreateCustomerInput,
+  type CreateDriverCashSettlementInput,
   type CreateInventoryAdjustmentInput,
   type CreateLocationInput,
   type CreateNeighborhoodInput,
@@ -29,6 +39,7 @@ import {
   type CustomerListParams,
   type DeactivateUserInput,
   type DeliveryDetailItem,
+  type DriverCashSettlementItem,
   type DriverCustodyEnvelope,
   type DriverListItem,
   type DriverMyDeliveriesEnvelope,
@@ -37,10 +48,17 @@ import {
   type InventoryBalancesEnvelope,
   type KardexMovementItem,
   type ListAuditLogsParams,
+  type ListCashMovementsParams,
+  type ListCashSessionsParams,
+  type ListCommissionAdjustmentsParams,
+  type ListCommissionEntriesParams,
+  type ListCommissionSettlementsParams,
+  type ListDriverCashSettlementsParams,
   type ListDriverCustodyParams,
   type ListInventoryBalancesParams,
   type ListInventoryKardexParams,
   type ListMyDeliveriesParams,
+  type ListPaymentsParams,
   type ListPurchasesParams,
   type ListSuppliersParams,
   type ListUsersParams,
@@ -55,11 +73,14 @@ import {
   type MergeLocationsResponseData,
   type NeighborhoodItem,
   type NeighborhoodListParams,
+  type OpenCashSessionInput,
   type OrderDetailItem,
   type OrderListEnvelope,
   type OrderListParams,
   type OrderStatusHistoryItem,
   type PaginatedApiEnvelope,
+  type PaymentItem,
+  type PrepareCommissionSettlementInput,
   type PriceHistoryParams,
   type ProductCategoryItem,
   type ProductListParams,
@@ -67,6 +88,7 @@ import {
   type ProductSizeItem,
   type PurchaseDetailItem,
   type ReassignDeliveryInput,
+  type RecordPaymentInput,
   type ResetPasswordResponseData,
   type ReturnDriverCustodyInput,
   type SupplierItem,
@@ -1215,5 +1237,250 @@ export const purchasesApi = {
         idempotencyKey: opts?.idempotencyKey,
       },
     );
+  },
+};
+
+// ============================================================================
+// Ola 3B — Comisiones y Liquidaciones (SCR-13) + Caja Multimoneda y Cierre (SCR-14A/14B)
+// ============================================================================
+
+export const commissionsApi = {
+  listEntries(params: ListCommissionEntriesParams, opts?: ScopedReadOpts) {
+    const query = buildQueryString(params as Record<string, unknown>);
+    return apiRequest<CommissionEntriesEnvelope>(
+      `/commissions/entries${query}`,
+      {
+        method: 'GET',
+        establishmentId: opts?.establishmentId,
+        signal: opts?.signal,
+      },
+    );
+  },
+
+  listSettlements(
+    params: ListCommissionSettlementsParams,
+    opts?: ScopedReadOpts,
+  ) {
+    const query = buildQueryString(params as Record<string, unknown>);
+    return apiRequest<PaginatedApiEnvelope<CommissionSettlementItem>>(
+      `/commissions/settlements${query}`,
+      {
+        method: 'GET',
+        establishmentId: opts?.establishmentId,
+        signal: opts?.signal,
+      },
+    );
+  },
+
+  listAdjustments(
+    params: ListCommissionAdjustmentsParams,
+    opts?: ScopedReadOpts,
+  ) {
+    const query = buildQueryString(params as Record<string, unknown>);
+    return apiRequest<PaginatedApiEnvelope<CommissionAdjustmentItem>>(
+      `/commissions/adjustments${query}`,
+      {
+        method: 'GET',
+        establishmentId: opts?.establishmentId,
+        signal: opts?.signal,
+      },
+    );
+  },
+
+  prepareSettlement(
+    input: PrepareCommissionSettlementInput,
+    opts?: ScopedWriteOpts,
+  ) {
+    return apiRequest<ApiEnvelope<CommissionSettlementItem>>(
+      '/commissions/settlements',
+      {
+        method: 'POST',
+        body: input,
+        establishmentId: opts?.establishmentId,
+        idempotencyKey: opts?.idempotencyKey,
+      },
+    );
+  },
+
+  settleSettlement(id: string, opts?: ScopedWriteOpts) {
+    return apiRequest<ApiEnvelope<CommissionSettlementItem>>(
+      `/commissions/settlements/${id}/settle`,
+      {
+        method: 'POST',
+        body: { confirmSettlement: true },
+        establishmentId: opts?.establishmentId,
+        idempotencyKey: opts?.idempotencyKey,
+      },
+    );
+  },
+
+  voidDraftSettlement(
+    id: string,
+    reason?: string | null,
+    opts?: ScopedWriteOpts,
+  ) {
+    return apiRequest<ApiEnvelope<CommissionSettlementItem>>(
+      `/commissions/settlements/${id}/void`,
+      {
+        method: 'POST',
+        body: reason ? { reason } : {},
+        establishmentId: opts?.establishmentId,
+        idempotencyKey: opts?.idempotencyKey,
+      },
+    );
+  },
+
+  createAdjustment(
+    input: CreateCommissionAdjustmentInput,
+    opts?: ScopedWriteOpts,
+  ) {
+    return apiRequest<ApiEnvelope<CommissionAdjustmentItem>>(
+      '/commissions/adjustments',
+      {
+        method: 'POST',
+        body: input,
+        establishmentId: opts?.establishmentId,
+        idempotencyKey: opts?.idempotencyKey,
+      },
+    );
+  },
+};
+
+export const cashApi = {
+  listRegisters(opts?: ScopedReadOpts) {
+    return apiRequest<CashRegistersEnvelope>('/cash/registers', {
+      method: 'GET',
+      establishmentId: opts?.establishmentId,
+      signal: opts?.signal,
+    });
+  },
+
+  getCurrentSession(cashRegisterId?: string, opts?: ScopedReadOpts) {
+    const query = buildQueryString(cashRegisterId ? { cashRegisterId } : {});
+    return apiRequest<ApiEnvelope<CashSessionItem>>(
+      `/cash/sessions/current${query}`,
+      {
+        method: 'GET',
+        establishmentId: opts?.establishmentId,
+        signal: opts?.signal,
+      },
+    );
+  },
+
+  listSessions(params: ListCashSessionsParams, opts?: ScopedReadOpts) {
+    const query = buildQueryString(params as Record<string, unknown>);
+    return apiRequest<PaginatedApiEnvelope<CashSessionItem>>(
+      `/cash/sessions${query}`,
+      {
+        method: 'GET',
+        establishmentId: opts?.establishmentId,
+        signal: opts?.signal,
+      },
+    );
+  },
+
+  openSession(input: OpenCashSessionInput, opts?: ScopedWriteOpts) {
+    return apiRequest<ApiEnvelope<CashSessionItem>>('/cash/sessions/open', {
+      method: 'POST',
+      body: input,
+      establishmentId: opts?.establishmentId,
+      idempotencyKey: opts?.idempotencyKey,
+    });
+  },
+
+  closeSession(
+    id: string,
+    input: CloseCashSessionInput,
+    opts?: ScopedWriteOpts,
+  ) {
+    return apiRequest<ApiEnvelope<CashSessionItem>>(
+      `/cash/sessions/${id}/close`,
+      {
+        method: 'POST',
+        body: input,
+        establishmentId: opts?.establishmentId,
+        idempotencyKey: opts?.idempotencyKey,
+      },
+    );
+  },
+
+  listMovements(params: ListCashMovementsParams, opts?: ScopedReadOpts) {
+    const query = buildQueryString(params as Record<string, unknown>);
+    return apiRequest<PaginatedApiEnvelope<CashMovementItem>>(
+      `/cash/movements${query}`,
+      {
+        method: 'GET',
+        establishmentId: opts?.establishmentId,
+        signal: opts?.signal,
+      },
+    );
+  },
+
+  createMovement(input: CreateCashMovementInput, opts?: ScopedWriteOpts) {
+    return apiRequest<ApiEnvelope<CashMovementItem>>('/cash/movements', {
+      method: 'POST',
+      body: input,
+      establishmentId: opts?.establishmentId,
+      idempotencyKey: opts?.idempotencyKey,
+    });
+  },
+
+  listDriverSettlements(
+    params: ListDriverCashSettlementsParams,
+    opts?: ScopedReadOpts,
+  ) {
+    const query = buildQueryString(params as Record<string, unknown>);
+    return apiRequest<PaginatedApiEnvelope<DriverCashSettlementItem>>(
+      `/cash/driver-settlements${query}`,
+      {
+        method: 'GET',
+        establishmentId: opts?.establishmentId,
+        signal: opts?.signal,
+      },
+    );
+  },
+
+  createDriverSettlement(
+    input: CreateDriverCashSettlementInput,
+    opts?: ScopedWriteOpts,
+  ) {
+    return apiRequest<ApiEnvelope<DriverCashSettlementItem>>(
+      '/cash/driver-settlements',
+      {
+        method: 'POST',
+        body: input,
+        establishmentId: opts?.establishmentId,
+        idempotencyKey: opts?.idempotencyKey,
+      },
+    );
+  },
+};
+
+export const paymentsApi = {
+  list(params: ListPaymentsParams, opts?: ScopedReadOpts) {
+    const query = buildQueryString(params as Record<string, unknown>);
+    return apiRequest<PaginatedApiEnvelope<PaymentItem>>(`/payments${query}`, {
+      method: 'GET',
+      establishmentId: opts?.establishmentId,
+      signal: opts?.signal,
+    });
+  },
+
+  record(input: RecordPaymentInput, opts?: ScopedWriteOpts) {
+    return apiRequest<ApiEnvelope<PaymentItem>>('/payments', {
+      method: 'POST',
+      body: input,
+      establishmentId: opts?.establishmentId,
+      idempotencyKey: opts?.idempotencyKey,
+    });
+  },
+
+  voidPayment(id: string, reason: string, opts?: ScopedWriteOpts) {
+    return apiRequest<ApiEnvelope<PaymentItem>>(`/payments/${id}/void`, {
+      method: 'POST',
+      body: { reason },
+      establishmentId: opts?.establishmentId,
+      idempotencyKey: opts?.idempotencyKey,
+    });
   },
 };

@@ -4,9 +4,9 @@ import * as React from 'react';
 import Link from 'next/link';
 import {
   AlertTriangle,
+  Award,
   CheckCircle2,
   Clock,
-  Info,
   Package,
   RefreshCw,
 } from 'lucide-react';
@@ -30,6 +30,7 @@ import {
   formatOperationalDateTime,
   getManaguaTodayIso,
 } from '@/lib/format/dates';
+import { formatNio } from '@/lib/format/numbers';
 import { cn } from '@/lib/utils';
 
 type PeriodFilter = 'today' | '7d' | '30d' | 'all';
@@ -50,8 +51,8 @@ const PERIOD_OPTIONS: Array<{ value: PeriodFilter; label: string }> = [
 
 /**
  * SCR-20 — Mi Historial y Conteos del Motorizado.
- * Muestra entregas completadas, cilindros entregados y ambas duraciones por separado.
- * Cero finanzas globales ni cálculos de liquidación de comisiones (Ola 3).
+ * Muestra entregas completadas, cilindros entregados, ambas duraciones por separado
+ * y el resumen real de comisiones propias del motorizado (sin exponer datos ajenos).
  */
 export function DriverHistoryView() {
   const { activeEstablishment } = useSession();
@@ -235,16 +236,54 @@ export function DriverHistoryView() {
         </Card>
       </div>
 
-      {/* Nota sobria de liquidación de comisiones */}
-      <div className="flex items-start gap-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5 text-xs text-[var(--text-secondary)]">
-        <Info
-          className="mt-0.5 h-4 w-4 shrink-0 text-[var(--primary)]"
-          aria-hidden="true"
-        />
-        <span>
-          El detalle de liquidaciones y pagos de comisiones estará disponible cuando se habilite el módulo de Comisiones.
-        </span>
-      </div>
+      {/* Resumen real de comisiones propias del motorizado */}
+      <Card
+        data-testid="driver-history-commissions-card"
+        className="border-[1.5px] border-[var(--primary)]/25 bg-[var(--card)]"
+      >
+        <CardContent className="space-y-3 p-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-semibold text-[var(--foreground)]">
+              <Award
+                className="h-4 w-4 text-[var(--primary)]"
+                aria-hidden="true"
+              />
+              <span>Mis comisiones en este período</span>
+            </div>
+            <span
+              data-testid="driver-history-total-commission"
+              className="cge-num whitespace-nowrap text-base font-bold text-[var(--primary)]"
+            >
+              {formatNio(summary?.totalCommissionNio ?? '0.00')}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 border-t border-[var(--border-subtle)] pt-2.5 text-xs">
+            <div className="rounded-lg bg-[var(--surface-subtle)] px-3 py-2">
+              <span className="block text-[11px] text-[var(--text-secondary)]">
+                Pendientes de liquidar
+              </span>
+              <span
+                data-testid="driver-history-pending-commission"
+                className="cge-num mt-0.5 block whitespace-nowrap text-sm font-bold text-[var(--foreground)]"
+              >
+                {formatNio(summary?.pendingCommissionNio ?? '0.00')}
+              </span>
+            </div>
+            <div className="rounded-lg bg-[var(--surface-subtle)] px-3 py-2">
+              <span className="block text-[11px] text-[var(--text-secondary)]">
+                Liquidadas
+              </span>
+              <span
+                data-testid="driver-history-settled-commission"
+                className="cge-num mt-0.5 block whitespace-nowrap text-sm font-bold text-[var(--status-success-text)]"
+              >
+                {formatNio(summary?.settledCommissionNio ?? '0.00')}
+              </span>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
 
       {/* Lista de entregas cerradas */}
       {loading && deliveries.length === 0 ? (
@@ -329,26 +368,56 @@ export function DriverHistoryView() {
                 </div>
 
                 {delivery.status === 'DELIVERED' ? (
-                  <div className="grid grid-cols-2 gap-2 border-t border-[var(--border-subtle)] pt-2.5 text-xs">
-                    <div>
-                      <span className="block text-[11px] text-[var(--text-secondary)]">
-                        Desde asignación hasta entrega
-                      </span>
-                      <span className="cge-num font-bold text-[var(--foreground)]">
-                        {formatDurationSeconds(
-                          delivery.assignedToDeliveredSeconds,
-                        )}
-                      </span>
+                  <div className="space-y-2.5 border-t border-[var(--border-subtle)] pt-2.5 text-xs">
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <span className="block text-[11px] text-[var(--text-secondary)]">
+                          Desde asignación hasta entrega
+                        </span>
+                        <span className="cge-num font-bold text-[var(--foreground)]">
+                          {formatDurationSeconds(
+                            delivery.assignedToDeliveredSeconds,
+                          )}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="block text-[11px] text-[var(--text-secondary)]">
+                          Desde inicio de recorrido hasta entrega
+                        </span>
+                        <span className="cge-num font-bold text-[var(--foreground)]">
+                          {formatDurationSeconds(
+                            delivery.inTransitToDeliveredSeconds,
+                          )}
+                        </span>
+                      </div>
                     </div>
-                    <div>
-                      <span className="block text-[11px] text-[var(--text-secondary)]">
-                        Desde inicio de recorrido hasta entrega
+
+                    <div className="flex items-center justify-between gap-2 rounded-lg bg-[var(--surface-subtle)] px-3 py-2">
+                      <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                        Comisión de esta entrega
                       </span>
-                      <span className="cge-num font-bold text-[var(--foreground)]">
-                        {formatDurationSeconds(
-                          delivery.inTransitToDeliveredSeconds,
-                        )}
-                      </span>
+                      {delivery.deliveryType === 'DAMAGED_REPLACEMENT' ? (
+                        <Badge variant="neutral">Sin comisión</Badge>
+                      ) : delivery.myCommission ? (
+                        <div className="flex items-center gap-1.5">
+                          <span className="cge-num whitespace-nowrap font-bold text-[var(--foreground)]">
+                            {formatNio(delivery.myCommission.amountNio)}
+                          </span>
+                          <Badge
+                            variant={
+                              delivery.myCommission.status === 'SETTLED'
+                                ? 'success'
+                                : 'info'
+                            }
+                          >
+                            {delivery.myCommission.status === 'SETTLED'
+                              ? 'Liquidada'
+                              : 'Pendiente'}
+                          </Badge>
+                        </div>
+                      ) : (
+                        <Badge variant="neutral">Sin comisión</Badge>
+                      )}
                     </div>
                   </div>
                 ) : delivery.failureReason ? (
