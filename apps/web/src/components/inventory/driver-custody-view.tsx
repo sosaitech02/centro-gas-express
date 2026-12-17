@@ -12,10 +12,19 @@ import {
   CircleDashed,
   Flame,
   History,
+  PackageCheck,
   RefreshCw,
   Truck,
+  Users,
 } from 'lucide-react';
-import { CylinderBrandChip } from '@/components/orders/order-presentation';
+import {
+  buildSuggestedNotesForDriver,
+} from '@/components/inventory/custody-guidance';
+import type { LoadCustodyPrefillItem } from '@/components/inventory/custody-modals';
+import {
+  CylinderBrandChip,
+  DELIVERY_STATUS_META,
+} from '@/components/orders/order-presentation';
 import { Alert } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -98,6 +107,12 @@ export function DriverCustodyView() {
   const [targetDriverId, setTargetDriverId] = React.useState<string | null>(
     null,
   );
+  const [loadPrefillItems, setLoadPrefillItems] = React.useState<
+    LoadCustodyPrefillItem[] | undefined
+  >(undefined);
+  const [loadPrefillNotes, setLoadPrefillNotes] = React.useState<
+    string | undefined
+  >(undefined);
 
   // Cargar catálogo de bodega y padrón sin filtros para los modales
   React.useEffect(() => {
@@ -214,6 +229,8 @@ export function DriverCustodyView() {
               data-testid="custody-open-load-btn"
               onClick={() => {
                 setTargetDriverId(driverFilter || null);
+                setLoadPrefillItems(undefined);
+                setLoadPrefillNotes(undefined);
                 setLoadOpen(true);
               }}
             >
@@ -406,6 +423,19 @@ export function DriverCustodyView() {
                       {!drv.isActive ? (
                         <Badge variant="neutral">Inactivo</Badge>
                       ) : null}
+                      {drv.pendingDeliveries.length > 0 &&
+                      drv.suggestedLoad.isLoadCovered ? (
+                        <Badge
+                          variant="success"
+                          data-testid={`custody-covered-badge-${drv.driverCode}`}
+                        >
+                          <PackageCheck
+                            className="h-3.5 w-3.5"
+                            aria-hidden="true"
+                          />
+                          <span>Carga cubierta para pedidos activos</span>
+                        </Badge>
+                      ) : null}
                     </div>
                     <div className="flex flex-wrap items-center gap-3 text-xs text-[var(--text-secondary)]">
                       <span>
@@ -443,10 +473,18 @@ export function DriverCustodyView() {
                     {canLoad && drv.isActive ? (
                       <Button
                         type="button"
+                        variant={
+                          drv.pendingDeliveries.length > 0 &&
+                          !drv.suggestedLoad.isLoadCovered
+                            ? 'outline'
+                            : 'default'
+                        }
                         size="sm"
                         data-testid={`custody-card-load-${drv.driverCode}`}
                         onClick={() => {
                           setTargetDriverId(drv.driverId);
+                          setLoadPrefillItems(undefined);
+                          setLoadPrefillNotes(undefined);
                           setLoadOpen(true);
                         }}
                       >
@@ -473,6 +511,172 @@ export function DriverCustodyView() {
                 </CardHeader>
 
                 <CardContent className="p-0">
+                  {/* Bloque guiado: Pendiente de cargar para pedidos asignados (Ola 3A.3) */}
+                  {drv.pendingDeliveries.length > 0 &&
+                  !drv.suggestedLoad.isLoadCovered ? (
+                    <div
+                      data-testid={`custody-pending-panel-${drv.driverCode}`}
+                      className="space-y-3 border-t border-[var(--status-warning-border)] bg-[var(--status-warning-bg)]/70 px-5 py-3.5"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[var(--status-warning-text)]">
+                            <AlertTriangle
+                              className="h-3.5 w-3.5 shrink-0"
+                              aria-hidden="true"
+                            />
+                            <span>
+                              Pendiente de cargar para pedidos asignados
+                            </span>
+                          </p>
+                          <div className="flex flex-wrap items-center gap-1.5 text-xs text-[var(--foreground)]">
+                            {drv.pendingDeliveries
+                              .filter(
+                                (pd) =>
+                                  pd.isSharedDelivery
+                                    ? pd.remainingCombinedItems.length > 0
+                                    : pd.items.some((i) => i.shortfallQty > 0),
+                              )
+                              .map((pd) => (
+                                <span
+                                  key={pd.deliveryId}
+                                  className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--card)] px-2 py-0.5 text-xs"
+                                >
+                                  <strong className="cge-num">
+                                    {pd.orderNumber}
+                                  </strong>
+                                  <span className="text-[var(--text-secondary)]">
+                                    · {pd.customerName} (
+                                    {DELIVERY_STATUS_META[pd.deliveryStatus]
+                                      ?.label ?? pd.deliveryStatus}
+                                    )
+                                  </span>
+                                </span>
+                              ))}
+                          </div>
+                        </div>
+
+                        {canLoad && drv.isActive ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            data-testid={`custody-card-load-shortfall-${drv.driverCode}`}
+                            onClick={() => {
+                              setTargetDriverId(drv.driverId);
+                              if (drv.suggestedLoad.items.length > 0) {
+                                setLoadPrefillItems(
+                                  drv.suggestedLoad.items.map((item) => ({
+                                    productId: item.productId,
+                                    quantity: item.suggestedLoadQty,
+                                  })),
+                                );
+                              } else {
+                                setLoadPrefillItems(undefined);
+                              }
+                              setLoadPrefillNotes(
+                                buildSuggestedNotesForDriver(drv),
+                              );
+                              setLoadOpen(true);
+                            }}
+                          >
+                            <ArrowUpRight
+                              className="h-4 w-4"
+                              aria-hidden="true"
+                            />
+                            <span>Cargar faltante</span>
+                          </Button>
+                        ) : null}
+                      </div>
+
+                      {drv.suggestedLoad.items.length > 0 ? (
+                        <div className="flex flex-wrap items-center gap-2">
+                          {drv.suggestedLoad.items.map((item) => (
+                            <div
+                              key={`${item.productId}-${item.stockCondition}`}
+                              className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--card)] px-2.5 py-1.5 text-xs"
+                            >
+                              <strong className="cge-num text-[var(--primary)]">
+                                +{item.suggestedLoadQty}×
+                              </strong>
+                              <CylinderBrandChip
+                                brandName={item.brandName ?? item.productName}
+                                sizeLabel={item.sizeName}
+                                colorHex={item.brandColorHex}
+                                className="py-0 text-xs"
+                              />
+                              <span className="text-[var(--text-secondary)]">
+                                (en moto:{' '}
+                                <span className="cge-num font-semibold text-[var(--foreground)]">
+                                  {item.currentCustodyQty}
+                                </span>
+                                /
+                                <span className="cge-num font-semibold text-[var(--foreground)]">
+                                  {item.requiredQty}
+                                </span>
+                                )
+                              </span>
+                              {item.hasWarehouseShortage ? (
+                                <span className="font-semibold text-[var(--status-danger-text)]">
+                                  · Bodega: {item.warehouseAvailableQty}
+                                </span>
+                              ) : null}
+                            </div>
+                          ))}
+                        </div>
+                      ) : null}
+
+                      {drv.suggestedLoad.sharedPendingDeliveries.length > 0 ? (
+                        <div className="space-y-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] px-3 py-2 text-xs">
+                          {drv.suggestedLoad.sharedPendingDeliveries.map(
+                            (sd) => (
+                              <div
+                                key={sd.deliveryId}
+                                className="flex flex-wrap items-center gap-2"
+                              >
+                                <Users
+                                  className="h-3.5 w-3.5 shrink-0 text-[var(--primary)]"
+                                  aria-hidden="true"
+                                />
+                                <span>
+                                  Entrega compartida{' '}
+                                  <strong className="cge-num">
+                                    {sd.orderNumber}
+                                  </strong>{' '}
+                                  con{' '}
+                                  <strong>
+                                    {sd.coDrivers
+                                      .map(
+                                        (c) =>
+                                          `${c.fullName} (${c.driverCode})`,
+                                      )
+                                      .join(', ')}
+                                  </strong>{' '}
+                                  — falta cargar entre ambos:
+                                </span>
+                                {sd.remainingCombinedItems.map((ri) => (
+                                  <span
+                                    key={`${sd.deliveryId}-${ri.productId}`}
+                                    className="inline-flex items-center gap-1"
+                                  >
+                                    <strong className="cge-num">
+                                      {ri.shortfallQty}×
+                                    </strong>
+                                    <CylinderBrandChip
+                                      brandName={ri.brandName ?? ri.productName}
+                                      sizeLabel={ri.sizeName}
+                                      colorHex={ri.brandColorHex}
+                                      className="py-0 text-[11px]"
+                                    />
+                                  </span>
+                                ))}
+                              </div>
+                            ),
+                          )}
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
+
                   {drv.items.length === 0 ? (
                     <div className="border-t border-[var(--border-subtle)] px-5 py-4 text-xs text-[var(--text-secondary)]">
                       Sin cilindros ni productos en custodia actualmente.
@@ -696,7 +900,9 @@ export function DriverCustodyView() {
           establishmentId={establishmentId}
           drivers={allDrivers}
           products={products}
-          defaultDriverId={targetDriverId}
+          initialDriverId={targetDriverId}
+          prefillItems={loadPrefillItems}
+          prefillNotes={loadPrefillNotes}
           onClose={() => setLoadOpen(false)}
           onSuccess={(result) => {
             setLoadOpen(false);

@@ -1326,4 +1326,434 @@ describe('Ola 3A.1 — Inventario/Kardex Dual, Custodia, Compras y DAMAGED_REPLA
     });
     expect(emptyBal?.quantity ?? 0).toBe(0);
   });
+
+  // =========================================================================
+  // 7. CARGA GUIADA DE CUSTODIA POR ENTREGAS ACTIVAS (OLA 3A.3)
+  // =========================================================================
+
+  it('7.1 GET /inventory/driver-custody calcula faltante neto, warehouseAvailableQty, pasa a cubierta tras /load, excluye DAMAGED_REPLACEMENT y respeta scope: own de DRIVER', async () => {
+    // Crear motorizado hermético exclusivo para 7.1 (independiente del orden de suites Jest)
+    const createGuidedDrv1 = await request(app.getHttpServer())
+      .post('/api/v1/users')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('X-Establishment-Id', sutiabaId)
+      .set('Idempotency-Key', `g3a3-drv1-${RUN}`)
+      .send({
+        username: `moto.g3a3a.${RUN.toLowerCase()}`,
+        fullName: 'Motorizado Guiado A',
+        role: 'DRIVER',
+        driverProfile: {
+          driverCode: `MG1-${RUN.slice(-4)}`,
+          vehiclePlate: 'LE-33201',
+          motoCylinderCapacity: 4,
+        },
+      })
+      .expect(201);
+    const guidedDrv1Id = (
+      await prisma.driver.findUniqueOrThrow({
+        where: { userId: createGuidedDrv1.body.data.user.id as string },
+        select: { id: true },
+      })
+    ).id;
+
+    // Asegurar existencias en bodega para gasTg25Id (FULL) y water20LId (STANDARD)
+    await request(app.getHttpServer())
+      .post('/api/v1/inventory/adjustments')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('X-Establishment-Id', sutiabaId)
+      .set('Idempotency-Key', `g3a3-adj-tg-${RUN}`)
+      .send({
+        productId: gasTg25Id,
+        stockCondition: StockCondition.FULL,
+        quantityDelta: 5,
+        reason: 'Stock bodega para prueba carga guiada 3A.3 (TropiGas 25 lb)',
+      })
+      .expect(201);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/inventory/adjustments')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('X-Establishment-Id', sutiabaId)
+      .set('Idempotency-Key', `g3a3-adj-water-${RUN}`)
+      .send({
+        productId: water20LId,
+        stockCondition: StockCondition.STANDARD,
+        quantityDelta: 3,
+        reason: 'Stock bodega para prueba carga guiada 3A.3 (Agua)',
+      })
+      .expect(201);
+
+    // Pre-cargar 1 TropiGas 25 lb al motorizado para comprobar cálculo de faltante NETO (requiere 3 - lleva 1 = 2)
+    await request(app.getHttpServer())
+      .post('/api/v1/inventory/driver-custody/load')
+      .set('Authorization', `Bearer ${accountingToken}`)
+      .set('X-Establishment-Id', sutiabaId)
+      .set('Idempotency-Key', `g3a3-preload-${RUN}`)
+      .send({
+        driverId: guidedDrv1Id,
+        items: [{ productId: gasTg25Id, quantity: 1 }],
+        notes: 'Carga previa para probar faltante neto',
+      })
+      .expect(201);
+
+    const whTgRow = await prisma.inventoryBalance.findUnique({
+      where: {
+        establishmentId_productId_stockCondition: {
+          establishmentId: sutiabaId,
+          productId: gasTg25Id,
+          stockCondition: StockCondition.FULL,
+        },
+      },
+      select: { quantity: true },
+    });
+    const whTgAvailable = whTgRow?.quantity ?? 0;
+
+    // Crear pedido estándar asignado a guidedDrv1Id (3 TG + 1 Agua; lleva 1 TG -> faltante neto = 2 TG + 1 Agua)
+    const ordRes = await request(app.getHttpServer())
+      .post('/api/v1/orders')
+      .set('Authorization', `Bearer ${accountingToken}`)
+      .set('X-Establishment-Id', sutiabaId)
+      .set('Idempotency-Key', `g3a3-ord-${RUN}`)
+      .send({
+        customerId: baseCustomerId,
+        locationId: baseLocationId,
+        items: [
+          {
+            productId: gasTg25Id,
+            fulfillmentMode: SaleMode.EXCHANGE,
+            quantity: 3,
+          },
+          {
+            productId: water20LId,
+            fulfillmentMode: SaleMode.STANDARD,
+            quantity: 1,
+          },
+        ],
+        assignDriverIds: [guidedDrv1Id],
+        confirmCapacityOverride: true,
+      })
+      .expect(201);
+
+    const orderId = ordRes.body.data.id as string;
+    const orderNumber = ordRes.body.data.orderNumber as string;
+    const deliveryId = ordRes.body.data.activeDelivery.id as string;
+
+    // 1. GET /inventory/driver-custody debe devolver faltante neto exacto (2 TG + 1 Agua = 3) y stock real de bodega
+    const pendingRes = await request(app.getHttpServer())
+      .get(`/api/v1/inventory/driver-custody?driverId=${guidedDrv1Id}`)
+      .set('Authorization', `Bearer ${accountingToken}`)
+      .set('X-Establishment-Id', sutiabaId)
+      .expect(200);
+
+    const drvPending = pendingRes.body.data[0];
+    expect(drvPending.pendingDeliveries).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          deliveryId,
+          orderId,
+          orderNumber,
+          isSharedDelivery: false,
+          coDrivers: [],
+        }),
+      ]),
+    );
+    expect(drvPending.suggestedLoad.isLoadCovered).toBe(false);
+    expect(drvPending.suggestedLoad.totalShortfallUnits).toBe(3);
+
+    const suggestedTg = drvPending.suggestedLoad.items.find(
+      (i: { productId: string }) => i.productId === gasTg25Id,
+    );
+    const suggestedWater = drvPending.suggestedLoad.items.find(
+      (i: { productId: string }) => i.productId === water20LId,
+    );
+    expect(suggestedTg).toMatchObject({
+      productId: gasTg25Id,
+      stockCondition: StockCondition.FULL,
+      requiredQty: 3,
+      currentCustodyQty: 1,
+      suggestedLoadQty: 2,
+      warehouseAvailableQty: whTgAvailable,
+    });
+    expect(suggestedWater).toMatchObject({
+      productId: water20LId,
+      stockCondition: StockCondition.STANDARD,
+      requiredQty: 1,
+      currentCustodyQty: 0,
+      suggestedLoadQty: 1,
+    });
+
+    // DRIVER scope: own solo recibe su propio registro y bloquea 403 al consultar otro motorizado
+    const driverOwnRes = await request(app.getHttpServer())
+      .get('/api/v1/inventory/driver-custody')
+      .set('Authorization', `Bearer ${driver1Token}`)
+      .set('X-Establishment-Id', sutiabaId)
+      .expect(200);
+    expect(driverOwnRes.body.data).toHaveLength(1);
+    expect(driverOwnRes.body.data[0].driverId).toBe(driver1Id);
+    expect(driverOwnRes.body.data[0].suggestedLoad).toBeDefined();
+
+    await request(app.getHttpServer())
+      .get(`/api/v1/inventory/driver-custody?driverId=${guidedDrv1Id}`)
+      .set('Authorization', `Bearer ${driver1Token}`)
+      .set('X-Establishment-Id', sutiabaId)
+      .expect(403);
+
+    // 2. Cargar exactamente los ítems sugeridos -> GET /inventory/driver-custody pasa a isLoadCovered: true
+    await request(app.getHttpServer())
+      .post('/api/v1/inventory/driver-custody/load')
+      .set('Authorization', `Bearer ${accountingToken}`)
+      .set('X-Establishment-Id', sutiabaId)
+      .set('Idempotency-Key', `g3a3-load-${RUN}`)
+      .send({
+        driverId: guidedDrv1Id,
+        items: [
+          { productId: gasTg25Id, quantity: 2 },
+          { productId: water20LId, quantity: 1 },
+        ],
+        notes: `Carga para ${orderNumber}`,
+        confirmCapacityOverride: true,
+      })
+      .expect(201);
+
+    const coveredRes = await request(app.getHttpServer())
+      .get(`/api/v1/inventory/driver-custody?driverId=${guidedDrv1Id}`)
+      .set('Authorization', `Bearer ${accountingToken}`)
+      .set('X-Establishment-Id', sutiabaId)
+      .expect(200);
+    expect(coveredRes.body.data[0].suggestedLoad.isLoadCovered).toBe(true);
+    expect(coveredRes.body.data[0].suggestedLoad.items).toEqual([]);
+
+    // 3. Entregar pedido y despachar DAMAGED_REPLACEMENT -> NO debe aparecer como faltante pendiente
+    await request(app.getHttpServer())
+      .post(`/api/v1/deliveries/${deliveryId}/transition`)
+      .set('Authorization', `Bearer ${accountingToken}`)
+      .set('X-Establishment-Id', sutiabaId)
+      .set('Idempotency-Key', `g3a3-tr1-${RUN}`)
+      .send({ toStatus: DeliveryStatus.IN_TRANSIT })
+      .expect(200);
+
+    await request(app.getHttpServer())
+      .post(`/api/v1/deliveries/${deliveryId}/transition`)
+      .set('Authorization', `Bearer ${accountingToken}`)
+      .set('X-Establishment-Id', sutiabaId)
+      .set('Idempotency-Key', `g3a3-tr2-${RUN}`)
+      .send({ toStatus: DeliveryStatus.DELIVERED })
+      .expect(200);
+
+    const repRes = await request(app.getHttpServer())
+      .post('/api/v1/deliveries')
+      .set('Authorization', `Bearer ${accountingToken}`)
+      .set('X-Establishment-Id', sutiabaId)
+      .set('Idempotency-Key', `g3a3-rep-${RUN}`)
+      .send({
+        orderId,
+        deliveryType: DeliveryType.DAMAGED_REPLACEMENT,
+        driverIds: [guidedDrv1Id],
+        reason: 'Prueba exclusión de reposición en carga guiada 3A.3',
+        replacementItems: [{ productId: gasTg25Id, quantity: 1 }],
+        confirmCapacityOverride: true,
+      })
+      .expect(201);
+
+    const repDeliveryId = repRes.body.data.id as string;
+
+    const afterRepRes = await request(app.getHttpServer())
+      .get(`/api/v1/inventory/driver-custody?driverId=${guidedDrv1Id}`)
+      .set('Authorization', `Bearer ${accountingToken}`)
+      .set('X-Establishment-Id', sutiabaId)
+      .expect(200);
+    const repInPending = afterRepRes.body.data[0].pendingDeliveries.find(
+      (d: { deliveryId: string }) => d.deliveryId === repDeliveryId,
+    );
+    expect(repInPending).toBeUndefined();
+    expect(afterRepRes.body.data[0].suggestedLoad.isLoadCovered).toBe(true);
+    expect(afterRepRes.body.data[0].suggestedLoad.items).toEqual([]);
+
+    // Cerrar la reposición limpiamente
+    await request(app.getHttpServer())
+      .post(`/api/v1/deliveries/${repDeliveryId}/transition`)
+      .set('Authorization', `Bearer ${accountingToken}`)
+      .set('X-Establishment-Id', sutiabaId)
+      .set('Idempotency-Key', `g3a3-rep-tr1-${RUN}`)
+      .send({ toStatus: DeliveryStatus.IN_TRANSIT })
+      .expect(200);
+    await request(app.getHttpServer())
+      .post(`/api/v1/deliveries/${repDeliveryId}/transition`)
+      .set('Authorization', `Bearer ${accountingToken}`)
+      .set('X-Establishment-Id', sutiabaId)
+      .set('Idempotency-Key', `g3a3-rep-tr2-${RUN}`)
+      .send({ toStatus: DeliveryStatus.DELIVERED })
+      .expect(200);
+  });
+
+  it('7.2 entrega compartida (2 motorizados): NO duplica sugerencia individual y se cubre con carga combinada', async () => {
+    // Crear dos motorizados herméticos exclusivos para 7.2
+    const createSh1 = await request(app.getHttpServer())
+      .post('/api/v1/users')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('X-Establishment-Id', sutiabaId)
+      .set('Idempotency-Key', `g3a3-sh-drv1-${RUN}`)
+      .send({
+        username: `moto.sh1.${RUN.toLowerCase()}`,
+        fullName: 'Motorizado Compartido Uno',
+        role: 'DRIVER',
+        driverProfile: {
+          driverCode: `MS1-${RUN.slice(-4)}`,
+          vehiclePlate: 'LE-33301',
+          motoCylinderCapacity: 3,
+        },
+      })
+      .expect(201);
+    const createSh2 = await request(app.getHttpServer())
+      .post('/api/v1/users')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('X-Establishment-Id', sutiabaId)
+      .set('Idempotency-Key', `g3a3-sh-drv2-${RUN}`)
+      .send({
+        username: `moto.sh2.${RUN.toLowerCase()}`,
+        fullName: 'Motorizado Compartido Dos',
+        role: 'DRIVER',
+        driverProfile: {
+          driverCode: `MS2-${RUN.slice(-4)}`,
+          vehiclePlate: 'LE-33302',
+          motoCylinderCapacity: 3,
+        },
+      })
+      .expect(201);
+
+    const shDrv1Id = (
+      await prisma.driver.findUniqueOrThrow({
+        where: { userId: createSh1.body.data.user.id as string },
+        select: { id: true },
+      })
+    ).id;
+    const shDrv2Id = (
+      await prisma.driver.findUniqueOrThrow({
+        where: { userId: createSh2.body.data.user.id as string },
+        select: { id: true },
+      })
+    ).id;
+
+    await request(app.getHttpServer())
+      .post('/api/v1/inventory/adjustments')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('X-Establishment-Id', sutiabaId)
+      .set('Idempotency-Key', `g3a3-sh-adj-${RUN}`)
+      .send({
+        productId: gasPg25Id,
+        stockCondition: StockCondition.FULL,
+        quantityDelta: 4,
+        reason: 'Stock PetroGas 25 lb para entrega compartida 3A.3',
+      })
+      .expect(201);
+
+    const sharedOrdRes = await request(app.getHttpServer())
+      .post('/api/v1/orders')
+      .set('Authorization', `Bearer ${accountingToken}`)
+      .set('X-Establishment-Id', sutiabaId)
+      .set('Idempotency-Key', `g3a3-sh-ord-${RUN}`)
+      .send({
+        customerId: baseCustomerId,
+        locationId: baseLocationId,
+        items: [
+          {
+            productId: gasPg25Id,
+            fulfillmentMode: SaleMode.EXCHANGE,
+            quantity: 2,
+          },
+        ],
+        assignDriverIds: [shDrv1Id, shDrv2Id],
+        confirmCapacityOverride: true,
+      })
+      .expect(201);
+
+    const sharedOrderId = sharedOrdRes.body.data.id as string;
+    const sharedOrderNumber = sharedOrdRes.body.data.orderNumber as string;
+
+    const listBefore = await request(app.getHttpServer())
+      .get('/api/v1/inventory/driver-custody')
+      .set('Authorization', `Bearer ${accountingToken}`)
+      .set('X-Establishment-Id', sutiabaId)
+      .expect(200);
+
+    const d1Before = listBefore.body.data.find(
+      (d: { driverId: string }) => d.driverId === shDrv1Id,
+    );
+    const d2Before = listBefore.body.data.find(
+      (d: { driverId: string }) => d.driverId === shDrv2Id,
+    );
+
+    // Ninguno duplica la carga en suggestedLoad.items
+    expect(d1Before.suggestedLoad.items).toEqual([]);
+    expect(d2Before.suggestedLoad.items).toEqual([]);
+    expect(d1Before.suggestedLoad.hasSharedDeliveries).toBe(true);
+    expect(d2Before.suggestedLoad.hasSharedDeliveries).toBe(true);
+    expect(d1Before.suggestedLoad.isLoadCovered).toBe(false);
+    expect(d2Before.suggestedLoad.isLoadCovered).toBe(false);
+
+    const d1Shared = d1Before.pendingDeliveries.find(
+      (p: { orderNumber: string }) => p.orderNumber === sharedOrderNumber,
+    );
+    expect(d1Shared.isSharedDelivery).toBe(true);
+    expect(d1Shared.coDrivers).toHaveLength(1);
+    expect(d1Shared.coDrivers[0].driverId).toBe(shDrv2Id);
+    expect(d1Shared.remainingCombinedItems).toEqual([
+      expect.objectContaining({
+        productId: gasPg25Id,
+        requiredQty: 2,
+        shortfallQty: 2,
+      }),
+    ]);
+
+    // Cargar 1 a shDrv1 y 1 a shDrv2 -> combinados cubren los 2 cilindros
+    await request(app.getHttpServer())
+      .post('/api/v1/inventory/driver-custody/load')
+      .set('Authorization', `Bearer ${accountingToken}`)
+      .set('X-Establishment-Id', sutiabaId)
+      .set('Idempotency-Key', `g3a3-sh-l1-${RUN}`)
+      .send({
+        driverId: shDrv1Id,
+        items: [{ productId: gasPg25Id, quantity: 1 }],
+        confirmCapacityOverride: true,
+      })
+      .expect(201);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/inventory/driver-custody/load')
+      .set('Authorization', `Bearer ${accountingToken}`)
+      .set('X-Establishment-Id', sutiabaId)
+      .set('Idempotency-Key', `g3a3-sh-l2-${RUN}`)
+      .send({
+        driverId: shDrv2Id,
+        items: [{ productId: gasPg25Id, quantity: 1 }],
+        confirmCapacityOverride: true,
+      })
+      .expect(201);
+
+    const listAfter = await request(app.getHttpServer())
+      .get('/api/v1/inventory/driver-custody')
+      .set('Authorization', `Bearer ${accountingToken}`)
+      .set('X-Establishment-Id', sutiabaId)
+      .expect(200);
+
+    const d1After = listAfter.body.data.find(
+      (d: { driverId: string }) => d.driverId === shDrv1Id,
+    );
+    const d2After = listAfter.body.data.find(
+      (d: { driverId: string }) => d.driverId === shDrv2Id,
+    );
+    expect(d1After.suggestedLoad.isLoadCovered).toBe(true);
+    expect(d2After.suggestedLoad.isLoadCovered).toBe(true);
+    expect(d1After.suggestedLoad.sharedPendingDeliveries).toEqual([]);
+    expect(d2After.suggestedLoad.sharedPendingDeliveries).toEqual([]);
+
+    // Liberar el pedido compartido de prueba
+    await request(app.getHttpServer())
+      .post(`/api/v1/orders/${sharedOrderId}/cancel`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('X-Establishment-Id', sutiabaId)
+      .set('Idempotency-Key', `g3a3-sh-cancel-${RUN}`)
+      .send({ reason: 'Limpieza de pedido compartido E2E 7.2' })
+      .expect(200);
+  });
 });

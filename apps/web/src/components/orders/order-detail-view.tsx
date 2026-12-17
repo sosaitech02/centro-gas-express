@@ -6,12 +6,14 @@ import Link from 'next/link';
 import {
   AlertTriangle,
   ArrowLeft,
+  ArrowUpRight,
   Banknote,
   CheckCircle2,
   Clock,
   History,
   MapPin,
   Package,
+  PackageCheck,
   RefreshCw,
   ShieldAlert,
   Truck,
@@ -19,13 +21,23 @@ import {
   XCircle,
 } from 'lucide-react';
 import { formatNiPhoneDisplay } from '@/components/customers/customer-modals';
+import { resolveOrderCustodyStatus } from '@/components/inventory/custody-guidance';
 import { Alert } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { createClientIdempotencyKey, ordersApi } from '@/lib/api/client';
+import {
+  createClientIdempotencyKey,
+  custodyApi,
+  inventoryApi,
+  ordersApi,
+} from '@/lib/api/client';
 import { getHumanErrorMessage, isAbortError } from '@/lib/api/error-messages';
-import type { OrderDetailItem } from '@/lib/api/types';
+import type {
+  DriverCustodySummaryItem,
+  OrderDetailItem,
+  ProductBalanceRowItem,
+} from '@/lib/api/types';
 import { PERMISSIONS, ROLE_LABELS } from '@/lib/auth/permissions';
 import { useSession } from '@/lib/auth/session-context';
 import {
@@ -70,6 +82,14 @@ const DamagedReplacementModal = dynamic(
   { ssr: false },
 );
 
+const LoadCustodyModal = dynamic(
+  () =>
+    import('@/components/inventory/custody-modals').then(
+      (m) => m.LoadCustodyModal,
+    ),
+  { ssr: false },
+);
+
 /**
  * SCR-06 — Detalle de Pedido.
  * Muestra snapshots históricos inmutables de cliente, dirección principal y referencias separadas,
@@ -83,6 +103,9 @@ export function OrderDetailView({ orderId }: { orderId: string }) {
   const canCancel = hasPermission(PERMISSIONS.ORDERS_CANCEL);
   const canAssign = hasPermission(PERMISSIONS.DELIVERIES_ASSIGN);
   const canReassign = hasPermission(PERMISSIONS.DELIVERIES_REASSIGN);
+  const canDispatchCustodyLoad = hasPermission(
+    PERMISSIONS.INVENTORY_DISPATCH_LOAD,
+  );
 
   const [order, setOrder] = React.useState<OrderDetailItem | null>(null);
   const [loading, setLoading] = React.useState(true);
@@ -96,6 +119,13 @@ export function OrderDetailView({ orderId }: { orderId: string }) {
   );
   const [cancelOpen, setCancelOpen] = React.useState(false);
   const [replacementOpen, setReplacementOpen] = React.useState(false);
+  const [loadCustodyOpen, setLoadCustodyOpen] = React.useState(false);
+  const [custodyDrivers, setCustodyDrivers] = React.useState<
+    DriverCustodySummaryItem[]
+  >([]);
+  const [warehouseBalances, setWarehouseBalances] = React.useState<
+    ProductBalanceRowItem[]
+  >([]);
 
   React.useEffect(() => {
     if (!establishmentId || !orderId) return;
@@ -122,6 +152,49 @@ export function OrderDetailView({ orderId }: { orderId: string }) {
 
     return () => controller.abort();
   }, [establishmentId, orderId, refreshTick]);
+
+  // Estado real de carga en custodia para entregas estándar activas (Ola 3A.3)
+  React.useEffect(() => {
+    if (
+      !establishmentId ||
+      !canDispatchCustodyLoad ||
+      !order?.activeDelivery ||
+      order.activeDelivery.deliveryType !== 'STANDARD_ORDER' ||
+      (order.activeDelivery.status !== 'ASSIGNED' &&
+        order.activeDelivery.status !== 'IN_TRANSIT')
+    ) {
+      setCustodyDrivers([]);
+      setWarehouseBalances([]);
+      return;
+    }
+
+    const controller = new AbortController();
+    void Promise.all([
+      custodyApi.list(
+        { movementsLimit: 1 },
+        { establishmentId, signal: controller.signal },
+      ),
+      inventoryApi.listBalances(
+        { limit: 100 },
+        { establishmentId, signal: controller.signal },
+      ),
+    ])
+      .then(([custRes, balRes]) => {
+        if (controller.signal.aborted) return;
+        setCustodyDrivers(custRes.data);
+        setWarehouseBalances(balRes.data);
+      })
+      .catch((err) => {
+        if (isAbortError(err)) return;
+      });
+
+    return () => controller.abort();
+  }, [establishmentId, canDispatchCustodyLoad, order, refreshTick]);
+
+  const orderCustody = React.useMemo(
+    () => resolveOrderCustodyStatus(order, custodyDrivers),
+    [order, custodyDrivers],
+  );
 
   async function handleApprove() {
     if (!order || !establishmentId || approving) return;
@@ -654,6 +727,65 @@ export function OrderDetailView({ orderId }: { orderId: string }) {
               </div>
             </div>
 
+            {/* Estado físico de carga en moto para entregas estándar activas (Ola 3A.3) */}
+            {canDispatchCustodyLoad && orderCustody.applicable ? (
+              orderCustody.isCovered ? (
+                <div
+                  data-testid="detail-custody-status-strip"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--status-success-border)] bg-[var(--status-success-bg)]/70 px-3.5 py-2.5 text-xs"
+                >
+                  <Badge
+                    variant="success"
+                    data-testid="detail-custody-ready-badge"
+                  >
+                    <PackageCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Carga lista en moto</span>
+                  </Badge>
+                  <span className="text-[var(--status-success-text)]">
+                    El motorizado asignado ya lleva las unidades requeridas para este pedido.
+                  </span>
+                </div>
+              ) : (
+                <div
+                  data-testid="detail-custody-status-strip"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)]/80 px-3.5 py-3 text-xs"
+                >
+                  <div className="space-y-1.5">
+                    <p className="font-semibold text-[var(--status-warning-text)]">
+                      Falta entregar carga física a la moto desde bodega
+                    </p>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {orderCustody.shortfallItems.map((si) => (
+                        <span
+                          key={si.productId}
+                          className="inline-flex items-center gap-1 rounded bg-[var(--card)] px-2 py-0.5"
+                        >
+                          <strong className="cge-num text-[var(--primary)]">
+                            {si.shortfallQty}×
+                          </strong>
+                          <CylinderBrandChip
+                            brandName={si.brandName ?? si.productName}
+                            sizeLabel={si.sizeName}
+                            colorHex={si.brandColorHex}
+                            className="py-0 text-[11px]"
+                          />
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    data-testid="detail-load-custody-btn"
+                    onClick={() => setLoadCustodyOpen(true)}
+                  >
+                    <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+                    <span>Entregar carga a moto</span>
+                  </Button>
+                </div>
+              )
+            ) : null}
+
             {order.deliveries.length === 0 ? (
               <p className="rounded-lg border border-dashed border-[var(--border)] p-4 text-center text-sm text-[var(--text-secondary)]">
                 Este pedido aún no ha sido asignado a ningún motorizado.
@@ -865,6 +997,27 @@ export function OrderDetailView({ orderId }: { orderId: string }) {
       </div>
 
       {/* Modales blindados bajo demanda */}
+      {loadCustodyOpen && establishmentId && orderCustody.applicable ? (
+        <LoadCustodyModal
+          open={loadCustodyOpen}
+          establishmentId={establishmentId}
+          drivers={custodyDrivers}
+          products={warehouseBalances}
+          initialDriverId={orderCustody.primaryDriverId}
+          prefillItems={orderCustody.prefillItems}
+          prefillNotes={orderCustody.prefillNotes}
+          contextOrderNumber={order.orderNumber}
+          onClose={() => setLoadCustodyOpen(false)}
+          onSuccess={() => {
+            setLoadCustodyOpen(false);
+            setSuccessNotice(
+              'Carga entregada al motorizado. Listo para salir a ruta.',
+            );
+            setRefreshTick((t) => t + 1);
+          }}
+        />
+      ) : null}
+
       {replacementOpen && establishmentId ? (
         <DamagedReplacementModal
           open={replacementOpen}

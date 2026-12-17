@@ -5,10 +5,15 @@ import {
   AlertTriangle,
   ArrowDownLeft,
   ArrowUpRight,
+  Eraser,
+  Info,
   Plus,
+  Users,
   X,
 } from 'lucide-react';
+import { buildSuggestedNotesForDriver } from '@/components/inventory/custody-guidance';
 import { STOCK_CONDITION_META } from '@/components/inventory/inventory-presentation';
+import { CylinderBrandChip } from '@/components/orders/order-presentation';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -35,12 +40,33 @@ interface DraftLoadLine {
   quantity: string;
 }
 
+export interface LoadCustodyPrefillItem {
+  productId: string;
+  quantity: number;
+}
+
+function serializeDraftState(
+  drvId: string,
+  draftLines: DraftLoadLine[],
+  draftNotes: string,
+): string {
+  return JSON.stringify({
+    drvId,
+    lines: draftLines.map((l) => ({ p: l.productId, q: l.quantity.trim() })),
+    notes: draftNotes.trim(),
+  });
+}
+
 export function LoadCustodyModal({
   open,
   establishmentId,
   drivers,
   products,
+  initialDriverId,
   defaultDriverId,
+  prefillItems,
+  prefillNotes,
+  contextOrderNumber,
   onClose,
   onSuccess,
 }: {
@@ -48,7 +74,11 @@ export function LoadCustodyModal({
   establishmentId: string;
   drivers: DriverCustodySummaryItem[];
   products: ProductBalanceRowItem[];
+  initialDriverId?: string | null;
   defaultDriverId?: string | null;
+  prefillItems?: LoadCustodyPrefillItem[];
+  prefillNotes?: string;
+  contextOrderNumber?: string;
   onClose: () => void;
   onSuccess: (result: CustodyBatchResult) => void;
 }) {
@@ -68,19 +98,99 @@ export function LoadCustodyModal({
     [activeProducts],
   );
 
-  const [driverId, setDriverId] = React.useState(
-    defaultDriverId && activeDrivers.some((d) => d.driverId === defaultDriverId)
-      ? defaultDriverId
-      : (activeDrivers[0]?.driverId ?? ''),
-  );
-  const [lines, setLines] = React.useState<DraftLoadLine[]>(() => [
-    {
-      key: 'load-0',
-      productId: firstAvailableProduct?.productId ?? '',
-      quantity: '1',
-    },
+  const resolvedInitialDriverId = React.useMemo(() => {
+    const requested = initialDriverId ?? defaultDriverId ?? null;
+    if (requested && activeDrivers.some((d) => d.driverId === requested)) {
+      return requested;
+    }
+    return activeDrivers[0]?.driverId ?? '';
+  }, [activeDrivers, initialDriverId, defaultDriverId]);
+
+  const initialBuild = React.useMemo(() => {
+    const driver =
+      activeDrivers.find((d) => d.driverId === resolvedInitialDriverId) ?? null;
+
+    if (prefillItems && prefillItems.length > 0) {
+      const validPrefill = prefillItems
+        .filter(
+          (item) =>
+            item.quantity > 0 &&
+            activeProducts.some((p) => p.productId === item.productId),
+        )
+        .map((item, idx) => ({
+          key: `load-pre-${idx}`,
+          productId: item.productId,
+          quantity: String(item.quantity),
+        }));
+      if (validPrefill.length > 0) {
+        return {
+          lines: validPrefill,
+          notes:
+            prefillNotes ??
+            (contextOrderNumber ? `Carga para ${contextOrderNumber}` : ''),
+          guidedSource: contextOrderNumber
+            ? ('order' as const)
+            : ('suggested' as const),
+        };
+      }
+    }
+
+    if (driver && driver.suggestedLoad.items.length > 0) {
+      const suggestedLines = driver.suggestedLoad.items
+        .filter((item) =>
+          activeProducts.some((p) => p.productId === item.productId),
+        )
+        .map((item, idx) => ({
+          key: `load-sug-${idx}`,
+          productId: item.productId,
+          quantity: String(item.suggestedLoadQty),
+        }));
+      if (suggestedLines.length > 0) {
+        return {
+          lines: suggestedLines,
+          notes: prefillNotes ?? buildSuggestedNotesForDriver(driver),
+          guidedSource: 'suggested' as const,
+        };
+      }
+    }
+
+    return {
+      lines: [
+        {
+          key: 'load-0',
+          productId: firstAvailableProduct?.productId ?? '',
+          quantity: '1',
+        },
+      ],
+      notes: prefillNotes ?? '',
+      guidedSource: 'manual' as const,
+    };
+  }, [
+    activeDrivers,
+    activeProducts,
+    contextOrderNumber,
+    firstAvailableProduct,
+    prefillItems,
+    prefillNotes,
+    resolvedInitialDriverId,
   ]);
-  const [notes, setNotes] = React.useState('');
+
+  const [driverId, setDriverId] = React.useState(resolvedInitialDriverId);
+  const [lines, setLines] = React.useState<DraftLoadLine[]>(initialBuild.lines);
+  const [notes, setNotes] = React.useState(initialBuild.notes);
+  const [guidedSource, setGuidedSource] = React.useState<
+    'order' | 'suggested' | 'manual'
+  >(initialBuild.guidedSource);
+  const [manualOverride, setManualOverride] = React.useState(false);
+
+  const initialSnapshotRef = React.useRef<string>(
+    serializeDraftState(
+      resolvedInitialDriverId,
+      initialBuild.lines,
+      initialBuild.notes,
+    ),
+  );
+
   const [capacityWarning, setCapacityWarning] = React.useState<string | null>(
     null,
   );
@@ -88,7 +198,7 @@ export function LoadCustodyModal({
   const [submitting, setSubmitting] = React.useState(false);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const idempotencyKeyRef = React.useRef<string | null>(null);
-  const seqRef = React.useRef(1);
+  const seqRef = React.useRef(initialBuild.lines.length + 1);
 
   const productById = React.useMemo(
     () => new Map(activeProducts.map((p) => [p.productId, p])),
@@ -100,10 +210,96 @@ export function LoadCustodyModal({
     [activeDrivers, driverId],
   );
 
+  const warehouseShortages = React.useMemo(() => {
+    const totals = new Map<string, number>();
+    for (const line of lines) {
+      const qty = Number.parseInt(line.quantity, 10);
+      if (!line.productId || !Number.isInteger(qty) || qty <= 0) continue;
+      totals.set(line.productId, (totals.get(line.productId) ?? 0) + qty);
+    }
+    const issues: Array<{
+      productId: string;
+      productName: string;
+      requested: number;
+      available: number;
+    }> = [];
+    for (const [productId, requested] of totals.entries()) {
+      const prod = productById.get(productId);
+      if (prod && requested > prod.primaryAvailable) {
+        issues.push({
+          productId,
+          productName: prod.productName,
+          requested,
+          available: prod.primaryAvailable,
+        });
+      }
+    }
+    return issues;
+  }, [lines, productById]);
+
+  const currentSnapshot = serializeDraftState(driverId, lines, notes);
   const hasUnsavedChanges =
-    notes.trim().length > 0 ||
-    lines.length > 1 ||
-    (lines[0] && lines[0].quantity !== '1');
+    currentSnapshot !== initialSnapshotRef.current || confirmOverride;
+
+  function handleDriverChange(nextDriverId: string) {
+    setDriverId(nextDriverId);
+    setCapacityWarning(null);
+    setConfirmOverride(false);
+    setErrorMsg(null);
+
+    if (contextOrderNumber || manualOverride) return;
+
+    const nextDrv =
+      activeDrivers.find((d) => d.driverId === nextDriverId) ?? null;
+    if (nextDrv && nextDrv.suggestedLoad.items.length > 0) {
+      const nextLines = nextDrv.suggestedLoad.items
+        .filter((item) =>
+          activeProducts.some((p) => p.productId === item.productId),
+        )
+        .map((item) => {
+          seqRef.current += 1;
+          return {
+            key: `load-sug-${seqRef.current}`,
+            productId: item.productId,
+            quantity: String(item.suggestedLoadQty),
+          };
+        });
+      if (nextLines.length > 0) {
+        setLines(nextLines);
+        setNotes(buildSuggestedNotesForDriver(nextDrv));
+        setGuidedSource('suggested');
+        return;
+      }
+    }
+
+    seqRef.current += 1;
+    setLines([
+      {
+        key: `load-man-${seqRef.current}`,
+        productId: firstAvailableProduct?.productId ?? '',
+        quantity: '1',
+      },
+    ]);
+    setNotes('');
+    setGuidedSource('manual');
+  }
+
+  function handleClearToManual() {
+    seqRef.current += 1;
+    setManualOverride(true);
+    setGuidedSource('manual');
+    setLines([
+      {
+        key: `load-man-${seqRef.current}`,
+        productId: firstAvailableProduct?.productId ?? '',
+        quantity: '1',
+      },
+    ]);
+    setNotes('');
+    setCapacityWarning(null);
+    setConfirmOverride(false);
+    setErrorMsg(null);
+  }
 
   function addLine() {
     const used = new Set(lines.map((l) => l.productId));
@@ -236,6 +432,96 @@ export function LoadCustodyModal({
         noValidate
         data-testid="custody-load-form"
       >
+        {guidedSource !== 'manual' ? (
+          <Alert variant="info" data-testid="custody-load-guided-banner">
+            <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <div className="flex flex-1 flex-wrap items-center justify-between gap-2">
+              <span>
+                {guidedSource === 'order' && contextOrderNumber
+                  ? `Sugerido para el pedido ${contextOrderNumber} según el faltante real del motorizado.`
+                  : 'Sugerido según pedidos asignados pendientes (puedes editar cantidades o líneas antes de confirmar).'}
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleClearToManual}
+                disabled={submitting}
+                data-testid="custody-load-clear-manual-btn"
+              >
+                <Eraser className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Limpiar y cargar manualmente</span>
+              </Button>
+            </div>
+          </Alert>
+        ) : null}
+
+        {selectedDriver &&
+        selectedDriver.suggestedLoad.sharedPendingDeliveries.length > 0 ? (
+          <Alert variant="warning" data-testid="custody-load-shared-alert">
+            <Users className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <div className="space-y-1.5 text-xs">
+              <p className="font-semibold text-[var(--foreground)]">
+                Entrega compartida pendiente (decide cuántas unidades lleva cada moto)
+              </p>
+              {selectedDriver.suggestedLoad.sharedPendingDeliveries.map((sd) => (
+                <div key={sd.deliveryId} className="space-y-1">
+                  <p>
+                    <strong className="cge-num">{sd.orderNumber}</strong> ·
+                    Compartido con{' '}
+                    <strong>
+                      {sd.coDrivers
+                        .map((c) => `${c.fullName} (${c.driverCode})`)
+                        .join(', ')}
+                    </strong>
+                    : falta cargar entre ambos:
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {sd.remainingCombinedItems.map((ri) => (
+                      <span
+                        key={`${sd.deliveryId}-${ri.productId}`}
+                        className="inline-flex items-center gap-1 rounded bg-[var(--card)] px-2 py-0.5"
+                      >
+                        <strong className="cge-num">{ri.shortfallQty}×</strong>
+                        <CylinderBrandChip
+                          brandName={ri.brandName ?? ri.productName}
+                          sizeLabel={ri.sizeName}
+                          colorHex={ri.brandColorHex}
+                          className="py-0 text-[11px]"
+                        />
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </Alert>
+        ) : null}
+
+        {warehouseShortages.length > 0 ? (
+          <Alert variant="danger" data-testid="custody-load-shortage-alert">
+            <AlertTriangle
+              className="mt-0.5 h-4 w-4 shrink-0"
+              aria-hidden="true"
+            />
+            <div className="space-y-1 text-xs">
+              <p className="font-semibold">
+                Stock insuficiente en bodega para completar esta carga:
+              </p>
+              <ul className="list-disc pl-4">
+                {warehouseShortages.map((issue) => (
+                  <li key={issue.productId}>
+                    {issue.productName}: solicitado{' '}
+                    <strong className="cge-num">{issue.requested}</strong>,
+                    disponible en bodega{' '}
+                    <strong className="cge-num">{issue.available}</strong>.
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </Alert>
+        ) : null}
+
         {errorMsg ? (
           <Alert variant="danger">
             <AlertTriangle
@@ -274,12 +560,7 @@ export function LoadCustodyModal({
             id="load-driver"
             data-testid="custody-load-driver-select"
             value={driverId}
-            onChange={(e) => {
-              setDriverId(e.target.value);
-              setCapacityWarning(null);
-              setConfirmOverride(false);
-              setErrorMsg(null);
-            }}
+            onChange={(e) => handleDriverChange(e.target.value)}
             disabled={submitting}
           >
             {activeDrivers.map((d) => (

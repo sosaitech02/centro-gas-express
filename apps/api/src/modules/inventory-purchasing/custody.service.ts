@@ -6,6 +6,8 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
+  DeliveryStatus,
+  DeliveryType,
   DriverCustodyMovementType,
   InventoryMovementType,
   ParticipantRole,
@@ -30,10 +32,14 @@ import {
 } from './inventory-kardex.service';
 import {
   STOCK_CONDITION_LABELS,
+  computeDriversPendingCustodyPlans,
   resolveLoadConditionForProduct,
   resolvePrimarySaleCondition,
   sortCustodyKeys,
   validateStockConditionForProduct,
+  type ActiveDeliveryForCustodyInput,
+  type DriverPendingDelivery,
+  type DriverSuggestedLoadSummary,
   type InventoryRequestMeta,
 } from './utils/inventory-purchasing.util';
 
@@ -122,6 +128,8 @@ export interface DriverCustodySummaryView {
     motoCylindersFull: number;
   };
   items: DriverCustodyProductBalanceView[];
+  pendingDeliveries: DriverPendingDelivery[];
+  suggestedLoad: DriverSuggestedLoadSummary;
 }
 
 export interface DriverCustodyMovementView {
@@ -368,46 +376,184 @@ export class CustodyService {
       scopedDriverId = ownDriver.id;
     }
 
-    const drivers = await this.prisma.driver.findMany({
-      where: {
-        establishmentId,
-        ...(scopedDriverId ? { id: scopedDriverId } : {}),
-      },
-      select: {
-        id: true,
-        driverCode: true,
-        vehiclePlate: true,
-        motoCylinderCapacity: true,
-        isActive: true,
-        user: { select: { fullName: true, isActive: true } },
-        custodyBalances: {
-          where: {
-            establishmentId,
-            ...(query.productId ? { productId: query.productId } : {}),
-            ...(query.stockCondition
-              ? { stockCondition: query.stockCondition }
-              : {}),
-          },
-          select: {
-            productId: true,
-            stockCondition: true,
-            quantity: true,
-            updatedAt: true,
-            product: {
-              select: {
-                sku: true,
-                name: true,
-                colorOverride: true,
-                tracksEmptyReturn: true,
-                consumesMotoCapacity: true,
-                brand: { select: { name: true, defaultColorHex: true } },
-                size: { select: { label: true } },
+    const [
+      drivers,
+      activeStandardDeliveries,
+      unfilteredCustodyBalances,
+      warehouseBalances,
+    ] = await Promise.all([
+      this.prisma.driver.findMany({
+        where: {
+          establishmentId,
+          ...(scopedDriverId ? { id: scopedDriverId } : {}),
+        },
+        select: {
+          id: true,
+          driverCode: true,
+          vehiclePlate: true,
+          motoCylinderCapacity: true,
+          isActive: true,
+          user: { select: { fullName: true, isActive: true } },
+          custodyBalances: {
+            where: {
+              establishmentId,
+              ...(query.productId ? { productId: query.productId } : {}),
+              ...(query.stockCondition
+                ? { stockCondition: query.stockCondition }
+                : {}),
+            },
+            select: {
+              productId: true,
+              stockCondition: true,
+              quantity: true,
+              updatedAt: true,
+              product: {
+                select: {
+                  sku: true,
+                  name: true,
+                  colorOverride: true,
+                  tracksEmptyReturn: true,
+                  consumesMotoCapacity: true,
+                  brand: { select: { name: true, defaultColorHex: true } },
+                  size: { select: { label: true } },
+                },
               },
             },
           },
         },
-      },
-      orderBy: [{ isActive: 'desc' }, { driverCode: 'asc' }],
+        orderBy: [{ isActive: 'desc' }, { driverCode: 'asc' }],
+      }),
+      // Entregas activas estándar (excluye DAMAGED_REPLACEMENT) para cálculo autoritativo de carga sugerida
+      this.prisma.delivery.findMany({
+        where: {
+          establishmentId,
+          deliveryType: DeliveryType.STANDARD_ORDER,
+          status: { in: [DeliveryStatus.ASSIGNED, DeliveryStatus.IN_TRANSIT] },
+        },
+        select: {
+          id: true,
+          orderId: true,
+          deliveryType: true,
+          status: true,
+          assignedAt: true,
+          order: {
+            select: {
+              orderNumber: true,
+              snapshotCustomerName: true,
+              items: {
+                select: {
+                  productId: true,
+                  quantity: true,
+                  product: {
+                    select: {
+                      sku: true,
+                      name: true,
+                      colorOverride: true,
+                      tracksEmptyReturn: true,
+                      consumesMotoCapacity: true,
+                      brand: { select: { name: true, defaultColorHex: true } },
+                      size: { select: { label: true } },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          participants: {
+            select: {
+              driverId: true,
+              driver: {
+                select: {
+                  driverCode: true,
+                  user: { select: { fullName: true } },
+                },
+              },
+            },
+            orderBy: [{ participantRole: 'asc' }, { createdAt: 'asc' }],
+          },
+        },
+        orderBy: [{ assignedAt: 'asc' }, { id: 'asc' }],
+      }),
+      // Saldos reales sin filtro de condición/producto para faltante neto exacto (incluye co-conductores)
+      this.prisma.driverCustodyBalance.findMany({
+        where: {
+          establishmentId,
+          stockCondition: { in: [StockCondition.FULL, StockCondition.STANDARD] },
+          quantity: { gt: 0 },
+        },
+        select: {
+          driverId: true,
+          productId: true,
+          stockCondition: true,
+          quantity: true,
+        },
+      }),
+      // Existencias disponibles en bodega (FULL/STANDARD) para detectar faltante en bodega sin mutar
+      this.prisma.inventoryBalance.findMany({
+        where: {
+          establishmentId,
+          stockCondition: { in: [StockCondition.FULL, StockCondition.STANDARD] },
+          quantity: { gt: 0 },
+        },
+        select: {
+          productId: true,
+          stockCondition: true,
+          quantity: true,
+        },
+      }),
+    ]);
+
+    const custodyByDriverProductCondition = new Map<string, number>();
+    for (const bal of unfilteredCustodyBalances) {
+      custodyByDriverProductCondition.set(
+        `${bal.driverId}:${bal.productId}:${bal.stockCondition}`,
+        bal.quantity,
+      );
+    }
+
+    const warehouseByProductCondition = new Map<string, number>();
+    for (const bal of warehouseBalances) {
+      warehouseByProductCondition.set(
+        `${bal.productId}:${bal.stockCondition}`,
+        bal.quantity,
+      );
+    }
+
+    const activeDeliveryInputs: ActiveDeliveryForCustodyInput[] =
+      activeStandardDeliveries.map((d) => ({
+        deliveryId: d.id,
+        orderId: d.orderId,
+        orderNumber: d.order.orderNumber,
+        customerName: d.order.snapshotCustomerName,
+        deliveryType: d.deliveryType,
+        deliveryStatus: d.status,
+        assignedAt: d.assignedAt,
+        participants: d.participants.map((p) => ({
+          driverId: p.driverId,
+          driverCode: p.driver.driverCode,
+          fullName: p.driver.user.fullName,
+        })),
+        items: d.order.items.map((item) => ({
+          productId: item.productId,
+          sku: item.product.sku,
+          productName: item.product.name,
+          brandName: item.product.brand?.name ?? null,
+          brandColorHex:
+            item.product.colorOverride ??
+            item.product.brand?.defaultColorHex ??
+            null,
+          sizeName: item.product.size?.label ?? null,
+          tracksEmptyReturn: item.product.tracksEmptyReturn,
+          consumesMotoCapacity: item.product.consumesMotoCapacity,
+          quantity: item.quantity,
+        })),
+      }));
+
+    const pendingPlans = computeDriversPendingCustodyPlans({
+      targetDriverIds: drivers.map((d) => d.id),
+      activeDeliveries: activeDeliveryInputs,
+      custodyByDriverProductCondition,
+      warehouseByProductCondition,
     });
 
     const summary = {
@@ -481,6 +627,18 @@ export class CustodyService {
       const items = Array.from(productMap.values()).sort((a, b) =>
         a.productName.localeCompare(b.productName),
       );
+      const pendingPlan = pendingPlans.get(drv.id) ?? {
+        pendingDeliveries: [],
+        suggestedLoad: {
+          isLoadCovered: true,
+          totalRequiredCylinders: 0,
+          totalShortfallUnits: 0,
+          hasSharedDeliveries: false,
+          hasWarehouseShortage: false,
+          items: [],
+          sharedPendingDeliveries: [],
+        },
+      };
 
       return {
         driverId: drv.id,
@@ -491,6 +649,8 @@ export class CustodyService {
         isActive: drv.isActive && drv.user.isActive,
         totals,
         items,
+        pendingDeliveries: pendingPlan.pendingDeliveries,
+        suggestedLoad: pendingPlan.suggestedLoad,
       };
     });
 

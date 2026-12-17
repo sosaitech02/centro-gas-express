@@ -1,8 +1,10 @@
+import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 
 const SCREENSHOT_DIR = process.env.E2E_3A_SCREENSHOT_DIR ?? '';
+const API_BASE_URL = process.env.E2E_API_URL ?? 'http://localhost:3011/api/v1';
 const RUN = Date.now().toString(36).toUpperCase();
 
 const FORBIDDEN_JARGON =
@@ -580,5 +582,229 @@ test.describe('Ola 3A.2 — Inventario/Kardex (SCR-10), Compras (SCR-11), Custod
 
     expect(pageErrors).toEqual([]);
     expect(consoleErrors).toEqual([]);
+  });
+
+  test('5. Ola 3A.3 — Carga guiada de custodia: atajo pre-llenado en SCR-04, estado real en SCR-06 y Cargar faltante neto en SCR-12', async ({
+    page,
+    request,
+  }) => {
+    const pageErrors: string[] = [];
+    const consoleErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    const createdOrderIds: string[] = [];
+
+    try {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await loginAs(page, 'contabilidad.sutiaba', 'CgeContab2026!');
+      await expect(page).toHaveURL(/\/dashboard$/);
+
+      page.on('console', (msg) => {
+        if (msg.type() === 'error') {
+          consoleErrors.push(msg.text());
+        }
+      });
+
+      // 1) SCR-04: Registrar y asignar ORD-1 (1x TropiGas 25 lb) a MOT-001 (custodia actual de llenos = 0)
+      await page.goto('/orders/new');
+      await page.getByTestId('product-option-GAS-TG-25').click();
+      await page.getByTestId('add-item-btn').click();
+      await page.getByLabel(/Nombre completo/).fill(`Carmen Morales ${RUN}`);
+      await page
+        .getByLabel(/Dirección principal/)
+        .fill(`De la Escuela Sutiaba ${RUN}, 2 cuadras al norte`);
+      await page
+        .getByLabel(/Referencias adicionales/)
+        .fill('Casa verde esquinera con verjas negras');
+      await page.getByTestId('driver-card-MOT-001').click();
+      await page.getByTestId('submit-quick-order-btn').click();
+
+      await expect(
+        page.getByRole('heading', { name: 'Pedido registrado correctamente' }),
+      ).toBeVisible();
+      const order1Number = (
+        await page.getByTestId('created-order-number').innerText()
+      ).trim();
+
+      // Extraer order1Id desde el enlace "Ver detalle del pedido" para limpieza final
+      const detailLink1 = page.getByRole('link', {
+        name: 'Ver detalle del pedido',
+      });
+      const detailHref1 = await detailLink1.getAttribute('href');
+      if (detailHref1) {
+        createdOrderIds.push(detailHref1.replace('/orders/', ''));
+      }
+
+      // Debe aparecer el botón destacado "Entregar carga a moto"
+      const loadShortcutBtn = page.getByTestId('created-order-load-custody-btn');
+      await expect(loadShortcutBtn).toBeVisible();
+      await assertNoTechnicalJargon(page, 'SCR-04 confirmación con atajo custodia');
+      await assertNoHorizontalOverflow(page, 'SCR-04 confirmación 1440x900');
+      await maybeScreenshot(page, '06-scr04-guided-custody-shortcut-1440.png');
+
+      // Abrir modal pre-llenado: debe traer TropiGas 25 lb (NO ESO 100 lb), qty=1 y nota con orden
+      await loadShortcutBtn.click();
+      const loadDialog = page.locator('dialog[open]');
+      await expect(loadDialog).toBeVisible();
+      await expect(page.getByTestId('custody-load-guided-banner')).toBeVisible();
+
+      const selectedProductLabel = await page
+        .getByTestId('custody-load-product-0')
+        .evaluate((el) => {
+          const sel = el as HTMLSelectElement;
+          return sel.options[sel.selectedIndex]?.textContent ?? '';
+        });
+      expect(selectedProductLabel).toContain('Cilindro TropiGas 25 lb');
+      expect(selectedProductLabel).not.toContain('ESO 100 lb');
+      await expect(page.getByTestId('custody-load-qty-0')).toHaveValue('1');
+      await expect(page.getByTestId('custody-load-notes')).toHaveValue(
+        `Carga para ${order1Number}`,
+      );
+
+      // Clic en backdrop NO cierra el modal blindado
+      await page.mouse.click(8, 8);
+      await expect(loadDialog).toBeVisible();
+
+      // Confirmar carga -> banner verde y estado completado sin botón duplicado
+      await page.getByTestId('custody-load-submit-btn').click();
+      await expect(loadDialog).toHaveCount(0);
+      await expect(
+        page.getByTestId('created-order-custody-loaded-banner'),
+      ).toContainText('Carga entregada al motorizado');
+      await expect(
+        page.getByTestId('created-order-custody-ready-badge'),
+      ).toContainText('Carga lista en moto');
+      await expect(loadShortcutBtn).toHaveCount(0);
+
+      // 2) SCR-06 de ORD-1: debe mostrar insignia verde "Carga lista en moto"
+      await detailLink1.click();
+      await expect(
+        page.getByRole('heading', { name: order1Number }),
+      ).toBeVisible();
+      await expect(page.getByTestId('detail-custody-ready-badge')).toContainText(
+        'Carga lista en moto',
+      );
+      await expect(page.getByTestId('detail-load-custody-btn')).toHaveCount(0);
+      await assertNoTechnicalJargon(page, 'SCR-06 carga lista');
+      await assertNoHorizontalOverflow(page, 'SCR-06 carga lista 1440x900');
+      await page
+        .getByTestId('detail-custody-ready-badge')
+        .scrollIntoViewIfNeeded();
+      await maybeScreenshot(page, '08-scr06-custody-ready-1440.png');
+
+      // 3) Crear ORD-2 (1x TropiGas 25 lb) asignado a MOT-001 (sin cargar todavía -> faltante neto = 1, NO 2)
+      await page.goto('/orders/new');
+      await page.getByTestId('product-option-GAS-TG-25').click();
+      await page.getByTestId('add-item-btn').click();
+      await page.getByLabel(/Nombre completo/).fill(`Ernesto Silva ${RUN}`);
+      await page
+        .getByLabel(/Dirección principal/)
+        .fill(`Del Parque Central ${RUN}, 3 cuadras al sur`);
+      await page
+        .getByLabel(/Referencias adicionales/)
+        .fill('Frente a farmacia local');
+      await page.getByTestId('driver-card-MOT-001').click();
+      await page.getByTestId('submit-quick-order-btn').click();
+
+      await expect(
+        page.getByRole('heading', { name: 'Pedido registrado correctamente' }),
+      ).toBeVisible();
+      const order2Number = (
+        await page.getByTestId('created-order-number').innerText()
+      ).trim();
+      const detailLink2 = page.getByRole('link', {
+        name: 'Ver detalle del pedido',
+      });
+      const detailHref2 = await detailLink2.getAttribute('href');
+      if (detailHref2) {
+        createdOrderIds.push(detailHref2.replace('/orders/', ''));
+      }
+
+      // En SCR-06 de ORD-2 debe aparecer "Entregar carga a moto"
+      await detailLink2.click();
+      await expect(
+        page.getByRole('heading', { name: order2Number }),
+      ).toBeVisible();
+      await expect(page.getByTestId('detail-load-custody-btn')).toBeVisible();
+
+      // 4) SCR-12: bloque "Pendiente de cargar para pedidos asignados" con faltante neto (+1x, NO +2x)
+      await page.goto('/inventory/custody');
+      await expect(
+        page.getByRole('heading', { name: 'Custodia de Motorizados' }),
+      ).toBeVisible();
+      const pendingPanel = page.getByTestId('custody-pending-panel-MOT-001');
+      await expect(pendingPanel).toBeVisible();
+      await expect(pendingPanel).toContainText(
+        'Pendiente de cargar para pedidos asignados',
+      );
+      await expect(pendingPanel).toContainText(order2Number);
+      await expect(pendingPanel).toContainText('+1×');
+      await assertNoTechnicalJargon(page, 'SCR-12 pendiente de cargar');
+      await assertNoHorizontalOverflow(page, 'SCR-12 pendiente 1440x900');
+      await maybeScreenshot(page, '07a-scr12-pending-panel-1440.png');
+
+      // Pulsar "Cargar faltante" -> abre modal pre-llenado exactamente con qty=1 (faltante neto)
+      await page.getByTestId('custody-card-load-shortfall-MOT-001').click();
+      const scr12Dialog = page.locator('dialog[open]');
+      await expect(scr12Dialog).toBeVisible();
+      await expect(page.getByTestId('custody-load-qty-0')).toHaveValue('1');
+      const scr12ProdLabel = await page
+        .getByTestId('custody-load-product-0')
+        .evaluate((el) => {
+          const sel = el as HTMLSelectElement;
+          return sel.options[sel.selectedIndex]?.textContent ?? '';
+        });
+      expect(scr12ProdLabel).toContain('Cilindro TropiGas 25 lb');
+      await assertNoTechnicalJargon(page, 'SCR-12 modal pre-llenado');
+      await maybeScreenshot(page, '07b-scr12-prefilled-modal-1440.png');
+
+      await page.getByTestId('custody-load-submit-btn').click();
+      await expect(scr12Dialog).toHaveCount(0);
+      await expect(page.getByTestId('custody-success-banner')).toBeVisible();
+      await expect(
+        page.getByTestId('custody-covered-badge-MOT-001'),
+      ).toContainText('Carga cubierta para pedidos activos');
+      await expect(pendingPanel).toHaveCount(0);
+
+      // Verificar cero overflow en 1440, 768 y 375px en SCR-12
+      for (const vp of [
+        { width: 1440, height: 900, label: '1440x900' },
+        { width: 768, height: 1024, label: '768x1024' },
+        { width: 375, height: 812, label: '375x812' },
+      ]) {
+        await page.setViewportSize({ width: vp.width, height: vp.height });
+        await page.waitForTimeout(100);
+        await assertNoHorizontalOverflow(page, `SCR-12 3A.3 ${vp.label}`);
+      }
+
+      expect(pageErrors).toEqual([]);
+      expect(consoleErrors).toEqual([]);
+    } finally {
+      // Liberar capacidad activa de MOT-001 cancelando ORD-1 y ORD-2 en la base E2E aislada
+      // para no interferir con orders-dispatch.spec.ts
+      if (createdOrderIds.length > 0) {
+        const loginRes = await request
+          .post(`${API_BASE_URL}/auth/login`, {
+            data: { username: 'admin.sutiaba', password: 'CgeAdmin2026!' },
+          })
+          .catch(() => null);
+        if (loginRes && loginRes.status() === 200) {
+          const token = (await loginRes.json()).data.accessToken as string;
+          for (const oid of createdOrderIds) {
+            await request
+              .post(`${API_BASE_URL}/orders/${oid}/cancel`, {
+                headers: {
+                  Authorization: `Bearer ${token}`,
+                  'Idempotency-Key': randomUUID(),
+                },
+                data: {
+                  reason: 'Limpieza automática de fixture E2E Ola 3A.3',
+                },
+              })
+              .catch(() => undefined);
+          }
+        }
+      }
+    }
   });
 });

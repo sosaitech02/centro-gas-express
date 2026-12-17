@@ -1237,6 +1237,80 @@ export interface DriverCustodyProductBalanceItem {
   updatedAt: string | null;
 }
 
+export interface DriverPendingDeliveryCoDriver {
+  driverId: string;
+  driverCode: string;
+  fullName: string;
+}
+
+export interface DriverPendingDeliveryItem {
+  productId: string;
+  sku: string;
+  productName: string;
+  brandName: string | null;
+  brandColorHex: string | null;
+  sizeName: string | null;
+  tracksEmptyReturn: boolean;
+  consumesMotoCapacity: boolean;
+  stockCondition: StockCondition;
+  requiredQty: number;
+  currentCustodyQty: number;
+  shortfallQty: number;
+  warehouseAvailableQty: number;
+}
+
+export interface DriverPendingDelivery {
+  deliveryId: string;
+  orderId: string;
+  orderNumber: string;
+  customerName: string;
+  deliveryStatus: DeliveryStatus;
+  assignedAt: string;
+  isSharedDelivery: boolean;
+  coDrivers: DriverPendingDeliveryCoDriver[];
+  items: DriverPendingDeliveryItem[];
+  remainingCombinedItems: DriverPendingDeliveryItem[];
+}
+
+export interface SuggestedCustodyLoadItem {
+  productId: string;
+  sku: string;
+  productName: string;
+  brandName: string | null;
+  brandColorHex: string | null;
+  sizeName: string | null;
+  tracksEmptyReturn: boolean;
+  consumesMotoCapacity: boolean;
+  stockCondition: StockCondition;
+  requiredQty: number;
+  currentCustodyQty: number;
+  suggestedLoadQty: number;
+  warehouseAvailableQty: number;
+  hasWarehouseShortage: boolean;
+}
+
+export interface SharedPendingDeliverySummary {
+  deliveryId: string;
+  orderId: string;
+  orderNumber: string;
+  customerName: string;
+  deliveryStatus: DeliveryStatus;
+  assignedAt: string;
+  coDrivers: DriverPendingDeliveryCoDriver[];
+  remainingCombinedItems: DriverPendingDeliveryItem[];
+  hasWarehouseShortage: boolean;
+}
+
+export interface DriverSuggestedLoadSummary {
+  isLoadCovered: boolean;
+  totalRequiredCylinders: number;
+  totalShortfallUnits: number;
+  hasSharedDeliveries: boolean;
+  hasWarehouseShortage: boolean;
+  items: SuggestedCustodyLoadItem[];
+  sharedPendingDeliveries: SharedPendingDeliverySummary[];
+}
+
 export interface DriverCustodySummaryItem {
   driverId: string;
   driverCode: string;
@@ -1252,6 +1326,8 @@ export interface DriverCustodySummaryItem {
     motoCylindersFull: number;
   };
   items: DriverCustodyProductBalanceItem[];
+  pendingDeliveries: DriverPendingDelivery[];
+  suggestedLoad: DriverSuggestedLoadSummary;
 }
 
 export interface DriverCustodyMovementItem {

@@ -1,10 +1,12 @@
 'use client';
 
 import * as React from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import {
   AlertTriangle,
   ArrowLeft,
+  ArrowUpRight,
   Banknote,
   Check,
   CheckCircle2,
@@ -12,6 +14,7 @@ import {
   MapPin,
   Minus,
   Package,
+  PackageCheck,
   Phone,
   Plus,
   Search,
@@ -23,6 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import { formatNiPhoneDisplay } from '@/components/customers/customer-modals';
+import { resolveOrderCustodyStatus } from '@/components/inventory/custody-guidance';
 import { Alert } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button, buttonVariants } from '@/components/ui/button';
@@ -32,8 +36,10 @@ import { Label } from '@/components/ui/label';
 import {
   catalogApi,
   createClientIdempotencyKey,
+  custodyApi,
   customersApi,
   driversApi,
+  inventoryApi,
   locationsApi,
   neighborhoodsApi,
   ordersApi,
@@ -48,11 +54,13 @@ import {
   type CreateOrderResponseData,
   type CustomerItem,
   type CustomerLocationLinkItem,
+  type DriverCustodySummaryItem,
   type DriverListItem,
   type MatchCandidateItem,
   type NeighborhoodItem,
   type OrderSourceChannel,
   type PaymentMethod,
+  type ProductBalanceRowItem,
   type ProductCategoryItem,
   type SaleMode,
 } from '@/lib/api/types';
@@ -81,6 +89,14 @@ import {
   PAYMENT_METHOD_LABELS,
   SALE_MODE_LABELS,
 } from './order-presentation';
+
+const LoadCustodyModal = dynamic(
+  () =>
+    import('@/components/inventory/custody-modals').then(
+      (m) => m.LoadCustodyModal,
+    ),
+  { ssr: false },
+);
 
 interface CartLine {
   key: string;
@@ -173,6 +189,9 @@ export function QuickOrderConsole() {
   const canCreateOrder = hasPermission(PERMISSIONS.ORDERS_CREATE);
   const canApproveOrder = hasPermission(PERMISSIONS.ORDERS_APPROVE);
   const canAssignDelivery = hasPermission(PERMISSIONS.DELIVERIES_ASSIGN);
+  const canDispatchCustodyLoad = hasPermission(
+    PERMISSIONS.INVENTORY_DISPATCH_LOAD,
+  );
 
   // Catálogos iniciales
   const [categories, setCategories] = React.useState<ProductCategoryItem[]>([]);
@@ -244,12 +263,72 @@ export function QuickOrderConsole() {
   const [createdOrder, setCreatedOrder] =
     React.useState<CreateOrderResponseData | null>(null);
 
+  // Atajo directo de carga a custodia en pantalla de confirmación (Ola 3A.3)
+  const [custodyDrivers, setCustodyDrivers] = React.useState<
+    DriverCustodySummaryItem[]
+  >([]);
+  const [warehouseBalances, setWarehouseBalances] = React.useState<
+    ProductBalanceRowItem[]
+  >([]);
+  const [custodyModalOpen, setCustodyModalOpen] = React.useState(false);
+  const [custodyLoadedNotice, setCustodyLoadedNotice] = React.useState<
+    string | null
+  >(null);
+  const [custodyRefreshTick, setCustodyRefreshTick] = React.useState(0);
+
   // Clave de idempotencia estable por intento; se invalida automáticamente ante cambios del formulario.
   const idempotencyKeyRef = React.useRef<string | null>(null);
 
   const invalidateIdempotencyKey = React.useCallback(() => {
     idempotencyKeyRef.current = null;
   }, []);
+
+  // Consultar estado real de custodia cuando el pedido queda inmediatamente asignado
+  React.useEffect(() => {
+    if (
+      !establishmentId ||
+      !canDispatchCustodyLoad ||
+      !createdOrder ||
+      createdOrder.status !== 'ASSIGNED' ||
+      createdOrder.activeDelivery?.deliveryType !== 'STANDARD_ORDER'
+    ) {
+      setCustodyDrivers([]);
+      setWarehouseBalances([]);
+      return;
+    }
+
+    const controller = new AbortController();
+    void Promise.all([
+      custodyApi.list(
+        { movementsLimit: 1 },
+        { establishmentId, signal: controller.signal },
+      ),
+      inventoryApi.listBalances(
+        { limit: 100 },
+        { establishmentId, signal: controller.signal },
+      ),
+    ])
+      .then(([custRes, balRes]) => {
+        if (controller.signal.aborted) return;
+        setCustodyDrivers(custRes.data);
+        setWarehouseBalances(balRes.data);
+      })
+      .catch((err) => {
+        if (isAbortError(err)) return;
+      });
+
+    return () => controller.abort();
+  }, [
+    createdOrder,
+    establishmentId,
+    canDispatchCustodyLoad,
+    custodyRefreshTick,
+  ]);
+
+  const createdOrderCustody = React.useMemo(
+    () => resolveOrderCustodyStatus(createdOrder, custodyDrivers),
+    [createdOrder, custodyDrivers],
+  );
 
   // Carga inicial paralela de catálogos, barrios y motorizados
   const loadBootstrapData = React.useCallback(
@@ -890,6 +969,10 @@ export function QuickOrderConsole() {
     setCapacityConflict(null);
     setSubmitError(null);
     setCreatedOrder(null);
+    setCustodyDrivers([]);
+    setWarehouseBalances([]);
+    setCustodyModalOpen(false);
+    setCustodyLoadedNotice(null);
     // Refrescar carga actual de motorizados para el siguiente pedido
     void loadBootstrapData();
   }
@@ -1188,6 +1271,76 @@ export function QuickOrderConsole() {
               </div>
             </div>
 
+            {custodyLoadedNotice ? (
+              <Alert
+                variant="success"
+                data-testid="created-order-custody-loaded-banner"
+              >
+                <CheckCircle2
+                  className="mt-0.5 h-4 w-4 shrink-0"
+                  aria-hidden="true"
+                />
+                <span>{custodyLoadedNotice}</span>
+              </Alert>
+            ) : null}
+
+            {canDispatchCustodyLoad &&
+            createdOrderCustody.applicable &&
+            !createdOrderCustody.isCovered ? (
+              <div
+                data-testid="created-order-custody-shortfall-box"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)]/80 px-4 py-3 text-xs"
+              >
+                <div className="space-y-1">
+                  <p className="font-semibold text-[var(--status-warning-text)]">
+                    Falta entregar carga física desde bodega al motorizado
+                  </p>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {createdOrderCustody.shortfallItems.map((si) => (
+                      <span
+                        key={si.productId}
+                        className="inline-flex items-center gap-1 rounded bg-[var(--card)] px-2 py-0.5"
+                      >
+                        <strong className="cge-num text-[var(--primary)]">
+                          {si.shortfallQty}×
+                        </strong>
+                        <CylinderBrandChip
+                          brandName={si.brandName ?? si.productName}
+                          sizeLabel={si.sizeName}
+                          colorHex={si.brandColorHex}
+                          className="py-0 text-[11px]"
+                        />
+                      </span>
+                    ))}
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  data-testid="created-order-load-custody-btn"
+                  onClick={() => setCustodyModalOpen(true)}
+                >
+                  <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+                  <span>Entregar carga a moto</span>
+                </Button>
+              </div>
+            ) : canDispatchCustodyLoad &&
+              createdOrderCustody.applicable &&
+              createdOrderCustody.isCovered ? (
+              <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--status-success-border)] bg-[var(--status-success-bg)]/70 px-4 py-2.5 text-xs">
+                <Badge
+                  variant="success"
+                  data-testid="created-order-custody-ready-badge"
+                >
+                  <PackageCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Carga lista en moto</span>
+                </Badge>
+                <span className="text-[var(--status-success-text)]">
+                  El motorizado ya cuenta con las unidades necesarias para este pedido.
+                </span>
+              </div>
+            ) : null}
+
             <div className="flex flex-wrap items-center gap-3 pt-1">
               <Button type="button" onClick={resetFormForNewOrder}>
                 <Plus className="h-4 w-4" aria-hidden="true" />
@@ -1208,6 +1361,29 @@ export function QuickOrderConsole() {
             </div>
           </CardContent>
         </Card>
+
+        {custodyModalOpen &&
+        establishmentId &&
+        createdOrderCustody.applicable ? (
+          <LoadCustodyModal
+            open={custodyModalOpen}
+            establishmentId={establishmentId}
+            drivers={custodyDrivers}
+            products={warehouseBalances}
+            initialDriverId={createdOrderCustody.primaryDriverId}
+            prefillItems={createdOrderCustody.prefillItems}
+            prefillNotes={createdOrderCustody.prefillNotes}
+            contextOrderNumber={createdOrder.orderNumber}
+            onClose={() => setCustodyModalOpen(false)}
+            onSuccess={() => {
+              setCustodyModalOpen(false);
+              setCustodyLoadedNotice(
+                'Carga entregada al motorizado. Listo para salir a ruta.',
+              );
+              setCustodyRefreshTick((t) => t + 1);
+            }}
+          />
+        ) : null}
       </div>
     );
   }

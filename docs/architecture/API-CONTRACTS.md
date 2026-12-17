@@ -1,8 +1,8 @@
 # CGE — Contratos de API REST (API Contracts)
 
 - **Estado del documento:** `APROBADO (Línea base GATE-03)`
-- **Versión:** `1.1.0`
-- **Última actualización:** `2026-12-16`
+- **Versión:** `1.2.0`
+- **Última actualización:** `2026-12-17`
 - **Ubicación:** `docs/architecture/API-CONTRACTS.md`
 - **Alineación 1:1:** [`SYSTEM-ARCHITECTURE.md`](./SYSTEM-ARCHITECTURE.md) (10 módulos de dominio + `IdempotencyModule` transversal `DEC-013`) · [`DATABASE-DESIGN.md`](./DATABASE-DESIGN.md) (41 tablas: 40 MVP + `idempotency_keys`) · [`RBAC-MATRIX.md`](../security/RBAC-MATRIX.md) (3 roles, 0 permisos `PENDING`, `DEC-012`).
 
@@ -146,7 +146,7 @@
 | `GET` | `/inventory/balances` | `inventory.read` | Consultar existencias de almacén por producto y `stockCondition` (`FULL`, `EMPTY`, `DAMAGED_LEAK`, `STANDARD`). | Aislado por sede; filtros por marca, tamaño y condición. | `200`, `403` |
 | `GET` | `/inventory/kardex` | `inventory.read` | Consultar movimientos cronológicos inmutables (`inventory_movements`). | Filtros por fecha, producto, condición y `movementType`. | `200`, `403` |
 | `POST` | `/inventory/adjustments` | `inventory.adjust` | Registrar ajuste autorizado de Kardex con motivo obligatorio. | Exclusivo `GENERAL_ADMIN`. `SELECT ... FOR UPDATE`; rechaza `409` si produciría saldo `< 0`. | `201`, `400`, `403`, `409` |
-| `GET` | `/inventory/driver-custody` | `inventory.read` | Consultar saldos y movimientos en custodia de motorizados. | `DRIVER` solo consulta su propia custodia (`scope: own`). | `200`, `403` |
+| `GET` | `/inventory/driver-custody` | `inventory.read` | Consultar saldos, movimientos en custodia y **carga guiada sugerida por entregas activas estándar** (`pendingDeliveries[]` + `suggestedLoad`). | `DRIVER` solo consulta su propia custodia (`scope: own`). Excluye `DAMAGED_REPLACEMENT`; calcula faltante neto (`required - custody`), evalúa entregas compartidas (`participantCount > 1`) por custodia combinada sin duplicar sugerencias y expone `warehouseAvailableQty`/`hasWarehouseShortage` sin mutar stock (`DEC-007`). | `200`, `403` |
 | `POST` | `/inventory/driver-custody/load` | `inventory.dispatch_load` | Despachar cilindros del almacén a custodia del motorizado (`DISPATCH_OUT` ↔ `LOADED_FROM_STORE`). | Transacción ACID con `FOR UPDATE`; **no genera venta ni comisión**. | `201`, `400`, `403`, `409` |
 | `POST` | `/inventory/driver-custody/return` | `inventory.dispatch_return` | Registrar retorno al almacén de cilindros llenos no vendidos, vacíos recogidos o `DAMAGED_LEAK`. | Transacción ACID con `FOR UPDATE`. | `201`, `400`, `403`, `409` |
 | `GET` / `POST` / `PATCH` | `/purchasing/suppliers` y `/:id` | `purchasing.orders.read` / `purchasing.suppliers.manage` | Listar proveedores (`Admin`/`Contabilidad`) y gestionarlos (`Admin`). | Sin borrado físico. | `200`/`201`, `403` |
