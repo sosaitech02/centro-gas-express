@@ -12,26 +12,39 @@ import {
   type CreateBrandInput,
   type CreateCategoryInput,
   type CreateCustomerInput,
+  type CreateInventoryAdjustmentInput,
   type CreateLocationInput,
   type CreateNeighborhoodInput,
   type CreateOrderInput,
   type CreateOrderResponseData,
   type CreateProductInput,
+  type CreatePurchaseInput,
   type CreateSizeInput,
+  type CreateSupplierInput,
   type CreateUserInput,
   type CreateUserResponseData,
+  type CustodyBatchResult,
   type CustomerDetailItem,
   type CustomerItem,
   type CustomerListParams,
   type DeactivateUserInput,
   type DeliveryDetailItem,
+  type DriverCustodyEnvelope,
   type DriverListItem,
   type DriverMyDeliveriesEnvelope,
   type EstablishmentSettingsData,
   type ExchangeRateItem,
+  type InventoryBalancesEnvelope,
+  type KardexMovementItem,
   type ListAuditLogsParams,
+  type ListDriverCustodyParams,
+  type ListInventoryBalancesParams,
+  type ListInventoryKardexParams,
   type ListMyDeliveriesParams,
+  type ListPurchasesParams,
+  type ListSuppliersParams,
   type ListUsersParams,
+  type LoadDriverCustodyInput,
   type LocationDetailItem,
   type LocationItem,
   type LocationListParams,
@@ -52,8 +65,11 @@ import {
   type ProductListParams,
   type ProductPriceItem,
   type ProductSizeItem,
+  type PurchaseDetailItem,
   type ReassignDeliveryInput,
   type ResetPasswordResponseData,
+  type ReturnDriverCustodyInput,
+  type SupplierItem,
   type TransitionDeliveryInput,
   type UpdateBrandInput,
   type UpdateCategoryInput,
@@ -64,6 +80,7 @@ import {
   type UpdateNeighborhoodInput,
   type UpdateProductInput,
   type UpdateSizeInput,
+  type UpdateSupplierInput,
   type UpdateUserInput,
   type UserListItem,
   type VersionCommissionRuleInput,
@@ -1009,6 +1026,191 @@ export const deliveriesApi = {
       {
         method: 'POST',
         body: input,
+        establishmentId: opts?.establishmentId,
+        idempotencyKey: opts?.idempotencyKey,
+      },
+    );
+  },
+};
+
+// ============================================================================
+// Ola 3A — Inventario/Kardex Dual (SCR-10), Compras (SCR-11) y Custodia (SCR-12)
+// ============================================================================
+
+export const inventoryApi = {
+  listBalances(params: ListInventoryBalancesParams, opts?: ScopedReadOpts) {
+    const query = buildQueryString(params as Record<string, unknown>);
+    return apiRequest<InventoryBalancesEnvelope>(
+      `/inventory/balances${query}`,
+      {
+        method: 'GET',
+        establishmentId: opts?.establishmentId,
+        signal: opts?.signal,
+      },
+    );
+  },
+
+  listKardex(params: ListInventoryKardexParams, opts?: ScopedReadOpts) {
+    const query = buildQueryString(params as Record<string, unknown>);
+    return apiRequest<PaginatedApiEnvelope<KardexMovementItem>>(
+      `/inventory/kardex${query}`,
+      {
+        method: 'GET',
+        establishmentId: opts?.establishmentId,
+        signal: opts?.signal,
+      },
+    );
+  },
+
+  recordAdjustment(
+    input: CreateInventoryAdjustmentInput,
+    opts?: ScopedWriteOpts,
+  ) {
+    return apiRequest<ApiEnvelope<KardexMovementItem>>(
+      '/inventory/adjustments',
+      {
+        method: 'POST',
+        body: input,
+        establishmentId: opts?.establishmentId,
+        idempotencyKey: opts?.idempotencyKey,
+      },
+    );
+  },
+};
+
+export const custodyApi = {
+  list(params: ListDriverCustodyParams, opts?: ScopedReadOpts) {
+    const query = buildQueryString(params as Record<string, unknown>);
+    return apiRequest<DriverCustodyEnvelope>(
+      `/inventory/driver-custody${query}`,
+      {
+        method: 'GET',
+        establishmentId: opts?.establishmentId,
+        signal: opts?.signal,
+      },
+    );
+  },
+
+  load(input: LoadDriverCustodyInput, opts?: ScopedWriteOpts) {
+    return apiRequest<ApiEnvelope<CustodyBatchResult>>(
+      '/inventory/driver-custody/load',
+      {
+        method: 'POST',
+        body: input,
+        establishmentId: opts?.establishmentId,
+        idempotencyKey: opts?.idempotencyKey,
+      },
+    );
+  },
+
+  returnItems(input: ReturnDriverCustodyInput, opts?: ScopedWriteOpts) {
+    return apiRequest<ApiEnvelope<CustodyBatchResult>>(
+      '/inventory/driver-custody/return',
+      {
+        method: 'POST',
+        body: input,
+        establishmentId: opts?.establishmentId,
+        idempotencyKey: opts?.idempotencyKey,
+      },
+    );
+  },
+};
+
+export const suppliersApi = {
+  list(params: ListSuppliersParams, opts?: ScopedReadOpts) {
+    const query = buildQueryString(params as Record<string, unknown>);
+    return apiRequest<PaginatedApiEnvelope<SupplierItem>>(
+      `/purchasing/suppliers${query}`,
+      {
+        method: 'GET',
+        establishmentId: opts?.establishmentId,
+        signal: opts?.signal,
+      },
+    );
+  },
+
+  create(input: CreateSupplierInput, opts?: ScopedWriteOpts) {
+    return apiRequest<ApiEnvelope<SupplierItem>>('/purchasing/suppliers', {
+      method: 'POST',
+      body: input,
+      establishmentId: opts?.establishmentId,
+      idempotencyKey: opts?.idempotencyKey,
+    });
+  },
+
+  update(id: string, input: UpdateSupplierInput, opts?: ScopedWriteOpts) {
+    return apiRequest<ApiEnvelope<SupplierItem>>(
+      `/purchasing/suppliers/${id}`,
+      {
+        method: 'PATCH',
+        body: input,
+        establishmentId: opts?.establishmentId,
+      },
+    );
+  },
+
+  deactivate(id: string, opts?: ScopedWriteOpts) {
+    return apiRequest<ApiEnvelope<SupplierItem>>(
+      `/purchasing/suppliers/${id}/deactivate`,
+      {
+        method: 'PATCH',
+        establishmentId: opts?.establishmentId,
+      },
+    );
+  },
+};
+
+export const purchasesApi = {
+  list(params: ListPurchasesParams, opts?: ScopedReadOpts) {
+    const query = buildQueryString(params as Record<string, unknown>);
+    return apiRequest<PaginatedApiEnvelope<PurchaseDetailItem>>(
+      `/purchasing/orders${query}`,
+      {
+        method: 'GET',
+        establishmentId: opts?.establishmentId,
+        signal: opts?.signal,
+      },
+    );
+  },
+
+  getById(id: string, opts?: ScopedReadOpts) {
+    return apiRequest<ApiEnvelope<PurchaseDetailItem>>(
+      `/purchasing/orders/${id}`,
+      {
+        method: 'GET',
+        establishmentId: opts?.establishmentId,
+        signal: opts?.signal,
+      },
+    );
+  },
+
+  create(input: CreatePurchaseInput, opts?: ScopedWriteOpts) {
+    return apiRequest<ApiEnvelope<PurchaseDetailItem>>('/purchasing/orders', {
+      method: 'POST',
+      body: input,
+      establishmentId: opts?.establishmentId,
+      idempotencyKey: opts?.idempotencyKey,
+    });
+  },
+
+  confirm(id: string, opts?: ScopedWriteOpts) {
+    return apiRequest<ApiEnvelope<PurchaseDetailItem>>(
+      `/purchasing/orders/${id}/confirm`,
+      {
+        method: 'POST',
+        body: {},
+        establishmentId: opts?.establishmentId,
+        idempotencyKey: opts?.idempotencyKey,
+      },
+    );
+  },
+
+  cancel(id: string, reason: string, opts?: ScopedWriteOpts) {
+    return apiRequest<ApiEnvelope<PurchaseDetailItem>>(
+      `/purchasing/orders/${id}/cancel`,
+      {
+        method: 'POST',
+        body: { reason },
         establishmentId: opts?.establishmentId,
         idempotencyKey: opts?.idempotencyKey,
       },

@@ -17,6 +17,7 @@ import {
   SALE_MODE_LABELS,
 } from '@/components/orders/order-presentation';
 import { Alert } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { deliveriesApi } from '@/lib/api/client';
@@ -157,7 +158,10 @@ export function DriverActiveDeliveriesView() {
         </Card>
       ) : (
         <div className="space-y-3.5">
-          {deliveries.map((delivery) => (
+          {deliveries.map((delivery) => {
+            const isReplacement =
+              delivery.deliveryType === 'DAMAGED_REPLACEMENT';
+            return (
             <Card
               key={delivery.id}
               data-testid={`driver-delivery-card-${delivery.orderNumber}`}
@@ -165,10 +169,15 @@ export function DriverActiveDeliveriesView() {
             >
               <CardContent className="space-y-3 p-4">
                 <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <p className="cge-num text-base font-bold text-[var(--foreground)]">
-                      {delivery.orderNumber}
-                    </p>
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="cge-num text-base font-bold text-[var(--foreground)]">
+                        {delivery.orderNumber}
+                      </p>
+                      {isReplacement ? (
+                        <Badge variant="warning">Reposición por fuga/daño</Badge>
+                      ) : null}
+                    </div>
                     <p className="text-xs text-[var(--text-secondary)]">
                       Asignado: {formatOperationalDateTime(delivery.assignedAt)}
                     </p>
@@ -207,62 +216,105 @@ export function DriverActiveDeliveriesView() {
                     Cliente: {delivery.customer.fullName}
                   </p>
                   <div className="flex flex-wrap gap-1.5">
-                    {delivery.items.map((item) => (
-                      <div
-                        key={item.id}
-                        className="flex items-center gap-1.5 rounded-md bg-[var(--surface-subtle)] px-2 py-1 text-xs"
-                      >
-                        <Package
-                          className="h-3.5 w-3.5 text-[var(--primary)]"
-                          aria-hidden="true"
-                        />
-                        <span className="cge-num font-bold">
-                          {item.quantity}×
-                        </span>
-                        <CylinderBrandChip
-                          brandName={item.brandName ?? item.productName}
-                          sizeLabel={item.sizeLabel}
-                          colorHex={item.brandColorHex}
-                          className="py-0 text-xs"
-                        />
-                        <span className="text-[var(--text-secondary)]">
-                          {SALE_MODE_LABELS[item.fulfillmentMode]}
-                        </span>
-                      </div>
-                    ))}
+                    {isReplacement &&
+                    delivery.replacementItems &&
+                    delivery.replacementItems.length > 0
+                      ? delivery.replacementItems.map((item) => (
+                          <div
+                            key={item.productId}
+                            className="flex items-center gap-1.5 rounded-md bg-[var(--surface-subtle)] px-2 py-1 text-xs"
+                          >
+                            <Package
+                              className="h-3.5 w-3.5 text-[var(--primary)]"
+                              aria-hidden="true"
+                            />
+                            <span className="cge-num font-bold">
+                              {item.quantity}×
+                            </span>
+                            <CylinderBrandChip
+                              brandName={item.brandName ?? item.productName}
+                              sizeLabel={item.sizeLabel}
+                              colorHex={item.brandColorHex}
+                              className="py-0 text-xs"
+                            />
+                            <span className="text-[var(--text-secondary)]">
+                              Retirar defectuoso
+                            </span>
+                          </div>
+                        ))
+                      : delivery.items.map((item) => (
+                          <div
+                            key={item.id}
+                            className="flex items-center gap-1.5 rounded-md bg-[var(--surface-subtle)] px-2 py-1 text-xs"
+                          >
+                            <Package
+                              className="h-3.5 w-3.5 text-[var(--primary)]"
+                              aria-hidden="true"
+                            />
+                            <span className="cge-num font-bold">
+                              {item.quantity}×
+                            </span>
+                            <CylinderBrandChip
+                              brandName={item.brandName ?? item.productName}
+                              sizeLabel={item.sizeLabel}
+                              colorHex={item.brandColorHex}
+                              className="py-0 text-xs"
+                            />
+                            <span className="text-[var(--text-secondary)]">
+                              {SALE_MODE_LABELS[item.fulfillmentMode]}
+                            </span>
+                          </div>
+                        ))}
                   </div>
                 </div>
 
                 {/* Pie táctil con monto, cambio/POS previsto y apertura de entrega */}
                 <div className="flex items-center justify-between gap-3 border-t border-[var(--border-subtle)] pt-3">
                   <div className="min-w-0">
-                    <span className="block text-[11px] font-medium uppercase text-[var(--muted-foreground)]">
-                      Monto a cobrar
-                    </span>
-                    <span className="cge-num text-base font-bold text-[var(--foreground)]">
-                      {formatNio(delivery.totalNio)}
-                    </span>
-                    {(() => {
-                      const pay = getExpectedPaymentDispatchSummary(delivery);
-                      if (!pay) return null;
-                      return (
-                        <p
-                          data-testid={`driver-card-payment-hint-${delivery.orderNumber}`}
-                          className={cn(
-                            'mt-0.5 text-xs font-bold',
-                            pay.kind === 'change'
-                              ? 'cge-num text-[var(--primary)]'
-                              : pay.kind === 'pos'
-                                ? 'text-[var(--status-info-text)]'
-                                : pay.kind === 'exact'
-                                  ? 'text-[var(--status-success-text)]'
-                                  : 'text-[var(--text-secondary)]',
-                          )}
-                        >
-                          {pay.shortLabel}
+                    {isReplacement ? (
+                      <>
+                        <span className="block text-[11px] font-medium uppercase text-[var(--muted-foreground)]">
+                          Cobro en entrega
+                        </span>
+                        <span className="text-sm font-bold text-[var(--status-info-text)]">
+                          Sin cobro adicional
+                        </span>
+                        <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                          Retirar cilindro con fuga o daño
                         </p>
-                      );
-                    })()}
+                      </>
+                    ) : (
+                      <>
+                        <span className="block text-[11px] font-medium uppercase text-[var(--muted-foreground)]">
+                          Monto a cobrar
+                        </span>
+                        <span className="cge-num text-base font-bold text-[var(--foreground)]">
+                          {formatNio(delivery.totalNio)}
+                        </span>
+                        {(() => {
+                          const pay =
+                            getExpectedPaymentDispatchSummary(delivery);
+                          if (!pay) return null;
+                          return (
+                            <p
+                              data-testid={`driver-card-payment-hint-${delivery.orderNumber}`}
+                              className={cn(
+                                'mt-0.5 text-xs font-bold',
+                                pay.kind === 'change'
+                                  ? 'cge-num text-[var(--primary)]'
+                                  : pay.kind === 'pos'
+                                    ? 'text-[var(--status-info-text)]'
+                                    : pay.kind === 'exact'
+                                      ? 'text-[var(--status-success-text)]'
+                                      : 'text-[var(--text-secondary)]',
+                              )}
+                            >
+                              {pay.shortLabel}
+                            </p>
+                          );
+                        })()}
+                      </>
+                    )}
                   </div>
                   <Link
                     href={`/driver/deliveries/${delivery.id}`}
@@ -278,7 +330,8 @@ export function DriverActiveDeliveriesView() {
                 </div>
               </CardContent>
             </Card>
-          ))}
+          );
+          })}
         </div>
       )}
     </div>

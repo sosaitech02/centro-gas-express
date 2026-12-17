@@ -1,9 +1,78 @@
+import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import {
+  expect,
+  test,
+  type APIRequestContext,
+  type Page,
+} from '@playwright/test';
 
 const SCREENSHOT_DIR = process.env.E2E_2B_SCREENSHOT_DIR ?? '';
+const API_BASE_URL = process.env.E2E_API_URL ?? 'http://localhost:3011/api/v1';
 const RUN = Date.now().toString(36).toUpperCase();
+
+/**
+ * Prepara existencias en bodega y carga en custodia de MOT-001 exclusivamente vía API real
+ * sobre la base E2E aislada (`cge_sutiaba_e2e`), respetando cero saldos negativos de Ola 3A.
+ */
+async function ensureMoto001StockAndCustody(
+  request: APIRequestContext,
+  sku: string,
+  quantity: number,
+): Promise<void> {
+  const loginRes = await request.post(`${API_BASE_URL}/auth/login`, {
+    data: { username: 'admin.sutiaba', password: 'CgeAdmin2026!' },
+  });
+  expect(loginRes.status(), 'Login admin para fixture de custodia E2E').toBe(200);
+  const adminToken = (await loginRes.json()).data.accessToken as string;
+  const authHeaders = { Authorization: `Bearer ${adminToken}` };
+
+  const balancesRes = await request.get(`${API_BASE_URL}/inventory/balances`, {
+    headers: authHeaders,
+  });
+  expect(balancesRes.status()).toBe(200);
+  const balancesJson = (await balancesRes.json()) as {
+    data: Array<{ productId: string; sku: string }>;
+  };
+  const product = balancesJson.data.find((p) => p.sku === sku);
+  expect(product, `Producto ${sku} no encontrado en catálogo E2E`).toBeDefined();
+
+  const driversRes = await request.get(`${API_BASE_URL}/drivers?isActive=true`, {
+    headers: authHeaders,
+  });
+  expect(driversRes.status()).toBe(200);
+  const driversJson = (await driversRes.json()) as {
+    data: Array<{ id: string; driverCode: string }>;
+  };
+  const moto001 = driversJson.data.find((d) => d.driverCode === 'MOT-001');
+  expect(moto001, 'Motorizado MOT-001 no encontrado en E2E').toBeDefined();
+
+  const adjustRes = await request.post(`${API_BASE_URL}/inventory/adjustments`, {
+    headers: { ...authHeaders, 'Idempotency-Key': randomUUID() },
+    data: {
+      productId: product!.productId,
+      stockCondition: 'FULL',
+      quantityDelta: quantity,
+      reason: `Carga inicial E2E para prueba de entrega ${sku}`,
+    },
+  });
+  expect(adjustRes.status(), 'Ajuste de ingreso bodega para E2E').toBe(201);
+
+  const loadRes = await request.post(
+    `${API_BASE_URL}/inventory/driver-custody/load`,
+    {
+      headers: { ...authHeaders, 'Idempotency-Key': randomUUID() },
+      data: {
+        driverId: moto001!.id,
+        items: [{ productId: product!.productId, quantity }],
+        notes: `Carga de ruta E2E ${sku}`,
+        confirmCapacityOverride: true,
+      },
+    },
+  );
+  expect(loadRes.status(), 'Carga de custodia MOT-001 para E2E').toBe(201);
+}
 
 const FORBIDDEN_JARGON =
   /\b(PROP-[A-Z0-9-]+|OQ-\d+|DEC-\d+|RF-\d+|RNF-\d+|N:M|MERGED|EXCHANGE|FULL_SALE|tracksEmptyReturn|consumesMotoCapacity|CASH_NIO|CASH_USD|DEBIT_POS_NIO|DEBIT_POS_USD|expectedTenderAmount|expectedChangeNio)\b/;
@@ -203,7 +272,11 @@ test.describe('Ola 2B — SCR-04..06 Recepción/Despacho y SCR-18..20 App Móvil
 
   test('2. DRIVER móvil 375x812: SCR-18 bandeja -> SCR-19 Iniciar recorrido / Confirmar entrega -> SCR-20 historial y bloqueo RBAC', async ({
     page,
+    request,
   }) => {
+    // Asegura existencia y custodia real de 1 cilindro TropiGas 25 lb para MOT-001 (Ola 3A)
+    await ensureMoto001StockAndCustody(request, 'GAS-TG-25', 1);
+
     const pageErrors: string[] = [];
     const consoleErrors: string[] = [];
     page.on('pageerror', (err) => pageErrors.push(err.message));
@@ -453,7 +526,11 @@ test.describe('Ola 2B — SCR-04..06 Recepción/Despacho y SCR-18..20 App Móvil
 
   test('4. DEC-014 flujo completo: Efectivo C$ con billete C$ 1,000, Efectivo USD ($20 -> cambio C$), Tarjeta POS y vista móvil SCR-18/19 (375x812)', async ({
     page,
+    request,
   }) => {
+    // Asegura existencia y custodia real de 1 cilindro TropiGas 25 lb para MOT-001 (Ola 3A)
+    await ensureMoto001StockAndCustody(request, 'GAS-TG-25', 1);
+
     const pageErrors: string[] = [];
     const consoleErrors: string[] = [];
     page.on('pageerror', (err) => pageErrors.push(err.message));

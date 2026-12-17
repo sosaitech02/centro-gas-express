@@ -852,6 +852,16 @@ export interface DeliveryParticipantView {
   weight: string;
 }
 
+export interface DeliveryReplacementItemView {
+  productId: string;
+  sku: string;
+  productName: string;
+  brandName: string | null;
+  brandColorHex: string | null;
+  sizeLabel: string | null;
+  quantity: number;
+}
+
 export interface OrderDeliverySummaryView {
   id: string;
   deliveryType: DeliveryType;
@@ -861,6 +871,7 @@ export interface OrderDeliverySummaryView {
   deliveredAt: string | null;
   failureReason: string | null;
   participants: DeliveryParticipantView[];
+  replacementItems?: DeliveryReplacementItemView[] | null;
 }
 
 export interface OrderStatusHistoryItem {
@@ -994,6 +1005,11 @@ export interface AssignDeliveryInput {
   deliveryType?: DeliveryType;
   participants?: DeliveryParticipantInput[];
   driverIds?: string[];
+  reason?: string | null;
+  replacementItems?: Array<{
+    productId: string;
+    quantity: number;
+  }>;
   confirmCapacityOverride?: boolean;
 }
 
@@ -1058,6 +1074,7 @@ export interface DeliveryDetailItem {
     lineTotalNio: string;
   }>;
   participants: DeliveryParticipantView[];
+  replacementItems?: DeliveryReplacementItemView[] | null;
   updatedAt: string;
 }
 
@@ -1085,4 +1102,326 @@ export interface ListMyDeliveriesParams {
   dateTo?: string;
   page?: number;
   limit?: number;
+}
+
+// ============================================================================
+// Ola 3A — Inventario/Kardex Dual (SCR-10), Compras (SCR-11) y Custodia (SCR-12)
+// ============================================================================
+
+export type StockCondition = 'FULL' | 'EMPTY' | 'DAMAGED_LEAK' | 'STANDARD';
+
+export type InventoryMovementType =
+  | 'PURCHASE_IN'
+  | 'SUPPLIER_EMPTY_OUT'
+  | 'DISPATCH_OUT'
+  | 'DRIVER_RETURN_IN'
+  | 'COUNTER_SALE_OUT'
+  | 'COUNTER_EMPTY_IN'
+  | 'DAMAGED_REPLACEMENT_OUT'
+  | 'DAMAGED_RECEIVE_IN'
+  | 'AUTHORIZED_ADJUSTMENT';
+
+export type DriverCustodyMovementType =
+  | 'LOADED_FROM_STORE'
+  | 'DELIVERED_TO_CUSTOMER'
+  | 'EMPTY_COLLECTED'
+  | 'DAMAGED_COLLECTED'
+  | 'RETURNED_TO_STORE';
+
+export type PurchaseStatus = 'DRAFT' | 'CONFIRMED' | 'VOIDED';
+
+export interface ProductBalanceRowItem {
+  productId: string;
+  sku: string;
+  productName: string;
+  categoryId: string;
+  categoryName: string;
+  categoryCode: string;
+  brandId: string | null;
+  brandName: string | null;
+  brandColorName: string | null;
+  brandColorHex: string | null;
+  sizeId: string | null;
+  sizeLabel: string | null;
+  tracksEmptyReturn: boolean;
+  consumesMotoCapacity: boolean;
+  isActive: boolean;
+  balances: Record<StockCondition, number>;
+  primaryAvailable: number;
+  isLowStock: boolean;
+  updatedAt: string | null;
+}
+
+export interface InventoryBalancesSummary {
+  totalFull: number;
+  totalEmpty: number;
+  totalDamagedLeak: number;
+  totalStandard: number;
+  lowStockProductsCount: number;
+  totalProductsCount: number;
+  lowStockThreshold: number;
+}
+
+export interface InventoryBalancesEnvelope
+  extends PaginatedApiEnvelope<ProductBalanceRowItem> {
+  summary: InventoryBalancesSummary;
+}
+
+export interface ListInventoryBalancesParams {
+  search?: string;
+  categoryId?: string;
+  brandId?: string;
+  sizeId?: string;
+  stockCondition?: StockCondition | '';
+  lowStockOnly?: boolean;
+  lowStockThreshold?: number;
+  includeInactive?: boolean;
+  page?: number;
+  limit?: number;
+}
+
+export interface KardexMovementItem {
+  id: string;
+  productId: string;
+  sku: string;
+  productName: string;
+  brandName: string | null;
+  brandColorHex: string | null;
+  sizeLabel: string | null;
+  tracksEmptyReturn: boolean;
+  stockCondition: StockCondition;
+  movementType: InventoryMovementType;
+  quantityDelta: number;
+  balanceBefore: number;
+  balanceAfter: number;
+  referenceType: string;
+  referenceId: string;
+  notes: string | null;
+  createdBy: {
+    id: string;
+    fullName: string;
+    role: UserRole;
+  };
+  createdAt: string;
+}
+
+export interface ListInventoryKardexParams {
+  productId?: string;
+  stockCondition?: StockCondition | '';
+  movementType?: InventoryMovementType | '';
+  createdByUserId?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  search?: string;
+  page?: number;
+  limit?: number;
+}
+
+export interface CreateInventoryAdjustmentInput {
+  productId: string;
+  stockCondition: StockCondition;
+  quantityDelta: number;
+  reason: string;
+}
+
+export interface DriverCustodyProductBalanceItem {
+  productId: string;
+  sku: string;
+  productName: string;
+  brandName: string | null;
+  brandColorHex: string | null;
+  sizeLabel: string | null;
+  tracksEmptyReturn: boolean;
+  consumesMotoCapacity: boolean;
+  balances: Record<StockCondition, number>;
+  updatedAt: string | null;
+}
+
+export interface DriverCustodySummaryItem {
+  driverId: string;
+  driverCode: string;
+  fullName: string;
+  vehiclePlate: string | null;
+  motoCylinderCapacity: number | null;
+  isActive: boolean;
+  totals: {
+    FULL: number;
+    EMPTY: number;
+    DAMAGED_LEAK: number;
+    STANDARD: number;
+    motoCylindersFull: number;
+  };
+  items: DriverCustodyProductBalanceItem[];
+}
+
+export interface DriverCustodyMovementItem {
+  id: string;
+  driverId: string;
+  driverCode: string;
+  driverFullName: string;
+  productId: string;
+  sku: string;
+  productName: string;
+  brandName: string | null;
+  brandColorHex: string | null;
+  sizeLabel: string | null;
+  stockCondition: StockCondition;
+  movementType: DriverCustodyMovementType;
+  quantityDelta: number;
+  balanceBefore: number;
+  balanceAfter: number;
+  deliveryId: string | null;
+  orderNumber: string | null;
+  createdBy: {
+    id: string;
+    fullName: string;
+    role: UserRole;
+  };
+  createdAt: string;
+}
+
+export interface DriverCustodyEnvelope {
+  data: DriverCustodySummaryItem[];
+  summary: {
+    totalFull: number;
+    totalEmpty: number;
+    totalDamagedLeak: number;
+    totalStandard: number;
+    driversWithCustodyCount: number;
+  };
+  movements: {
+    data: DriverCustodyMovementItem[];
+    meta: PaginationMeta;
+  };
+  requestId: string;
+}
+
+export interface ListDriverCustodyParams {
+  driverId?: string;
+  productId?: string;
+  stockCondition?: StockCondition | '';
+  movementsPage?: number;
+  movementsLimit?: number;
+}
+
+export interface LoadDriverCustodyInput {
+  driverId: string;
+  items: Array<{
+    productId: string;
+    stockCondition?: StockCondition;
+    quantity: number;
+  }>;
+  confirmCapacityOverride?: boolean;
+  notes?: string | null;
+}
+
+export interface ReturnDriverCustodyInput {
+  driverId: string;
+  items: Array<{
+    productId: string;
+    stockCondition: StockCondition;
+    quantity: number;
+  }>;
+  notes?: string | null;
+}
+
+export interface CustodyBatchResult {
+  operationId: string;
+  driverId: string;
+  driverCode: string;
+  driverFullName: string;
+  notes: string | null;
+}
+
+export interface SupplierItem {
+  id: string;
+  name: string;
+  brandId: string | null;
+  brandName: string | null;
+  brandColorHex: string | null;
+  phone: string | null;
+  notes: string | null;
+  isActive: boolean;
+  deactivatedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ListSuppliersParams {
+  search?: string;
+  brandId?: string;
+  isActive?: boolean | '';
+  page?: number;
+  limit?: number;
+}
+
+export interface CreateSupplierInput {
+  name: string;
+  brandId?: string | null;
+  phone?: string | null;
+  notes?: string | null;
+}
+
+export interface UpdateSupplierInput {
+  name?: string;
+  brandId?: string | null;
+  phone?: string | null;
+  notes?: string | null;
+  isActive?: boolean;
+}
+
+export interface PurchaseLineItemView {
+  id: string;
+  productId: string;
+  sku: string;
+  productName: string;
+  brandName: string | null;
+  brandColorHex: string | null;
+  sizeLabel: string | null;
+  tracksEmptyReturn: boolean;
+  quantityReceived: number;
+  emptiesReturnedToSupplier: number;
+  unitCostNio: string;
+  lineTotalNio: string;
+}
+
+export interface PurchaseDetailItem {
+  id: string;
+  purchaseNumber: string;
+  supplierId: string;
+  supplierName: string;
+  supplierBrandName: string | null;
+  supplierBrandColorHex: string | null;
+  purchaseDate: string;
+  status: PurchaseStatus;
+  totalCostNio: string;
+  notes: string | null;
+  createdBy: { id: string; fullName: string; role: UserRole };
+  confirmedBy: { id: string; fullName: string; role: UserRole } | null;
+  confirmedAt: string | null;
+  items: PurchaseLineItemView[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ListPurchasesParams {
+  status?: PurchaseStatus | '';
+  supplierId?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  search?: string;
+  page?: number;
+  limit?: number;
+}
+
+export interface CreatePurchaseInput {
+  supplierId: string;
+  purchaseDate: string;
+  notes?: string | null;
+  items: Array<{
+    productId: string;
+    quantityReceived: number;
+    emptiesReturnedToSupplier?: number;
+    unitCostNio: string;
+  }>;
 }

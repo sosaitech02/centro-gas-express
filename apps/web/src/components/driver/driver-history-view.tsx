@@ -15,6 +15,7 @@ import {
   DeliveryStatusBadge,
 } from '@/components/orders/order-presentation';
 import { Alert } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { deliveriesApi } from '@/lib/api/client';
@@ -277,13 +278,18 @@ export function DriverHistoryView() {
             >
               <CardContent className="space-y-3 p-4">
                 <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <Link
-                      href={`/driver/deliveries/${delivery.id}`}
-                      className="cge-num text-base font-bold text-[var(--primary)] hover:underline"
-                    >
-                      {delivery.orderNumber}
-                    </Link>
+                  <div className="space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Link
+                        href={`/driver/deliveries/${delivery.id}`}
+                        className="cge-num text-base font-bold text-[var(--primary)] hover:underline"
+                      >
+                        {delivery.orderNumber}
+                      </Link>
+                      {delivery.deliveryType === 'DAMAGED_REPLACEMENT' ? (
+                        <Badge variant="warning">Reposición</Badge>
+                      ) : null}
+                    </div>
                     <p className="text-xs text-[var(--text-secondary)]">
                       {delivery.deliveredAt
                         ? formatOperationalDateTime(delivery.deliveredAt)

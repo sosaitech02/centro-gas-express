@@ -239,7 +239,8 @@ test.describe('Ola 1B.2 — SCR-17 Configuraciones y SCR-09 Catálogo', () => {
           headers: {
             'Content-Type': 'application/json',
             'Retry-After': '45',
-            'Access-Control-Allow-Origin': 'http://localhost:3000',
+            'Access-Control-Allow-Origin':
+              route.request().headers()['origin'] ?? 'http://localhost:3000',
             'Access-Control-Allow-Credentials': 'true',
             'Access-Control-Expose-Headers': 'Retry-After',
           },

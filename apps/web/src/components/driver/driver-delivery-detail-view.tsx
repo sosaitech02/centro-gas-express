@@ -26,6 +26,7 @@ import {
   SALE_MODE_LABELS,
 } from '@/components/orders/order-presentation';
 import { Alert } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import {
@@ -182,6 +183,7 @@ export function DriverDeliveryDetailView({
   const isInTransit = delivery.status === 'IN_TRANSIT';
   const isDelivered = delivery.status === 'DELIVERED';
   const isFailed = delivery.status === 'FAILED';
+  const isReplacement = delivery.deliveryType === 'DAMAGED_REPLACEMENT';
 
   return (
     <div className="space-y-3">
@@ -203,23 +205,57 @@ export function DriverDeliveryDetailView({
 
       {/* Número de pedido y monto */}
       <div className="flex items-baseline justify-between gap-2">
-        <div>
-          <h1 className="cge-num font-heading text-xl font-bold text-[var(--foreground)]">
-            {delivery.orderNumber}
-          </h1>
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <h1 className="cge-num font-heading text-xl font-bold text-[var(--foreground)]">
+              {delivery.orderNumber}
+            </h1>
+            {isReplacement ? (
+              <Badge variant="warning" data-testid="driver-replacement-badge">
+                Reposición por fuga/daño
+              </Badge>
+            ) : null}
+          </div>
           <p className="text-xs text-[var(--text-secondary)]">
             Asignado: {formatOperationalDateTime(delivery.assignedAt)}
           </p>
         </div>
         <div className="text-right">
-          <span className="block text-[11px] font-medium uppercase text-[var(--muted-foreground)]">
-            Total pedido
-          </span>
-          <span className="cge-num text-xl font-bold text-[var(--primary)]">
-            {formatNio(delivery.totalNio)}
-          </span>
+          {isReplacement ? (
+            <>
+              <span className="block text-[11px] font-medium uppercase text-[var(--muted-foreground)]">
+                Cobro
+              </span>
+              <span className="text-sm font-bold text-[var(--status-info-text)]">
+                Sin cobro adicional
+              </span>
+            </>
+          ) : (
+            <>
+              <span className="block text-[11px] font-medium uppercase text-[var(--muted-foreground)]">
+                Total pedido
+              </span>
+              <span className="cge-num text-xl font-bold text-[var(--primary)]">
+                {formatNio(delivery.totalNio)}
+              </span>
+            </>
+          )}
         </div>
       </div>
+
+      {isReplacement ? (
+        <Alert variant="warning" data-testid="driver-replacement-alert">
+          <AlertTriangle
+            className="mt-0.5 h-4 w-4 shrink-0"
+            aria-hidden="true"
+          />
+          <span>
+            <strong>Reposición sin cobro adicional:</strong> entrega el cilindro
+            lleno en buen estado y retira el cilindro defectuoso para entregarlo
+            en bodega.
+          </span>
+        </Alert>
+      ) : null}
 
       {successNotice ? (
         <Alert
@@ -334,34 +370,68 @@ export function DriverDeliveryDetailView({
           </div>
 
           <div className="divide-y divide-[var(--border-subtle)]">
-            {delivery.items.map((item) => (
-              <div key={item.id} className="space-y-1.5 py-2.5 first:pt-0 last:pb-0">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="cge-num text-base font-bold text-[var(--foreground)]">
-                      {item.quantity}×
-                    </span>
-                    <CylinderBrandChip
-                      brandName={item.brandName ?? item.productName}
-                      sizeLabel={item.sizeLabel}
-                      colorHex={item.brandColorHex}
-                    />
+            {isReplacement &&
+            delivery.replacementItems &&
+            delivery.replacementItems.length > 0
+              ? delivery.replacementItems.map((item) => (
+                  <div
+                    key={item.productId}
+                    className="space-y-1.5 py-2.5 first:pt-0 last:pb-0"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="cge-num text-base font-bold text-[var(--foreground)]">
+                          {item.quantity}×
+                        </span>
+                        <CylinderBrandChip
+                          brandName={item.brandName ?? item.productName}
+                          sizeLabel={item.sizeLabel}
+                          colorHex={item.brandColorHex}
+                        />
+                      </div>
+                      <span className="text-xs font-semibold text-[var(--status-info-text)]">
+                        Sin cobro
+                      </span>
+                    </div>
+                    <p className="text-xs text-[var(--text-secondary)]">
+                      {item.productName} ·{' '}
+                      <strong className="text-[var(--foreground)]">
+                        Reposición (retirar cilindro con fuga o daño)
+                      </strong>
+                    </p>
                   </div>
-                  <span className="cge-num text-sm font-bold text-[var(--foreground)]">
-                    {formatNio(item.lineTotalNio)}
-                  </span>
-                </div>
-                <p className="text-xs text-[var(--text-secondary)]">
-                  {item.productName} ·{' '}
-                  <strong className="text-[var(--foreground)]">
-                    {SALE_MODE_LABELS[item.fulfillmentMode]}
-                  </strong>
-                  {item.fulfillmentMode === 'EXCHANGE'
-                    ? ' (recoger cilindro vacío)'
-                    : ''}
-                </p>
-              </div>
-            ))}
+                ))
+              : delivery.items.map((item) => (
+                  <div
+                    key={item.id}
+                    className="space-y-1.5 py-2.5 first:pt-0 last:pb-0"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="cge-num text-base font-bold text-[var(--foreground)]">
+                          {item.quantity}×
+                        </span>
+                        <CylinderBrandChip
+                          brandName={item.brandName ?? item.productName}
+                          sizeLabel={item.sizeLabel}
+                          colorHex={item.brandColorHex}
+                        />
+                      </div>
+                      <span className="cge-num text-sm font-bold text-[var(--foreground)]">
+                        {formatNio(item.lineTotalNio)}
+                      </span>
+                    </div>
+                    <p className="text-xs text-[var(--text-secondary)]">
+                      {item.productName} ·{' '}
+                      <strong className="text-[var(--foreground)]">
+                        {SALE_MODE_LABELS[item.fulfillmentMode]}
+                      </strong>
+                      {item.fulfillmentMode === 'EXCHANGE'
+                        ? ' (recoger cilindro vacío)'
+                        : ''}
+                    </p>
+                  </div>
+                ))}
           </div>
 
           {delivery.participants.length > 1 ? (
@@ -388,8 +458,8 @@ export function DriverDeliveryDetailView({
         </CardContent>
       </Card>
 
-      {/* Cobro previsto y cambio a entregar (solo visible si el pedido registró pago previsto) */}
-      {delivery.expectedPaymentMethod ? (
+      {/* Cobro previsto y cambio a entregar (solo visible en entrega comercial con pago previsto) */}
+      {!isReplacement && delivery.expectedPaymentMethod ? (
         <Card
           className="border-[1.5px] border-[var(--primary)]/40"
           data-testid="driver-expected-payment-card"

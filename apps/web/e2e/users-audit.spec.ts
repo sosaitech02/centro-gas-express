@@ -177,7 +177,7 @@ test.describe('Ola 1A.3 — Gestión de Usuarios (/users) y Auditoría (/audit) 
     await page.locator('#cge-backoffice-sidebar').getByRole('link', { name: 'Auditoría' }).click();
     await expect(page).toHaveURL(/\/audit$/);
     await expect(page.getByRole('heading', { name: 'Auditoría del Sistema' })).toBeVisible();
-    await expect(page.getByText('Solo lectura')).toBeVisible();
+    await expect(page.getByText('Solo lectura', { exact: true })).toBeVisible();
 
     // Sin controles de edición ni eliminación
     await expect(page.getByRole('button', { name: /Eliminar|Editar/i })).toHaveCount(0);
@@ -379,7 +379,8 @@ test.describe('Ola 1A.3 — Gestión de Usuarios (/users) y Auditoría (/audit) 
           headers: {
             'Content-Type': 'application/json',
             'Retry-After': '45',
-            'Access-Control-Allow-Origin': 'http://localhost:3000',
+            'Access-Control-Allow-Origin':
+              route.request().headers()['origin'] ?? 'http://localhost:3000',
             'Access-Control-Allow-Credentials': 'true',
             'Access-Control-Expose-Headers': 'Retry-After',
           },
@@ -464,7 +465,8 @@ test.describe('Ola 1A.3 — Gestión de Usuarios (/users) y Auditoría (/audit) 
           status: 401,
           headers: {
             'Content-Type': 'application/json',
-            'Access-Control-Allow-Origin': 'http://localhost:3000',
+            'Access-Control-Allow-Origin':
+              route.request().headers()['origin'] ?? 'http://localhost:3000',
             'Access-Control-Allow-Credentials': 'true',
           },
           body: JSON.stringify({

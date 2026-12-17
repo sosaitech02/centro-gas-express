@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { formatNiPhoneDisplay } from '@/components/customers/customer-modals';
 import { Alert } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { createClientIdempotencyKey, ordersApi } from '@/lib/api/client';
@@ -61,6 +62,14 @@ const CancelOrderModal = dynamic(
   { ssr: false },
 );
 
+const DamagedReplacementModal = dynamic(
+  () =>
+    import('./damaged-replacement-modal').then(
+      (m) => m.DamagedReplacementModal,
+    ),
+  { ssr: false },
+);
+
 /**
  * SCR-06 — Detalle de Pedido.
  * Muestra snapshots históricos inmutables de cliente, dirección principal y referencias separadas,
@@ -86,6 +95,7 @@ export function OrderDetailView({ orderId }: { orderId: string }) {
     null,
   );
   const [cancelOpen, setCancelOpen] = React.useState(false);
+  const [replacementOpen, setReplacementOpen] = React.useState(false);
 
   React.useEffect(() => {
     if (!establishmentId || !orderId) return;
@@ -188,6 +198,14 @@ export function OrderDetailView({ orderId }: { orderId: string }) {
     (order.status === 'ASSIGNED' || order.status === 'IN_TRANSIT');
   const canCancelThis =
     canCancel && order.status !== 'DELIVERED' && order.status !== 'CANCELLED';
+  const hasEligibleCylinders = order.items.some(
+    (item) => item.tracksEmptyReturn,
+  );
+  const canDispatchReplacement =
+    canAssign &&
+    order.status === 'DELIVERED' &&
+    hasEligibleCylinders &&
+    !order.activeDelivery;
 
   return (
     <div className="space-y-5">
@@ -266,6 +284,23 @@ export function OrderDetailView({ orderId }: { orderId: string }) {
             >
               <Truck className="h-4 w-4" aria-hidden="true" />
               <span>Reasignar motorizado</span>
+            </Button>
+          ) : null}
+
+          {canDispatchReplacement ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setSuccessNotice(null);
+                setErrorMsg(null);
+                setReplacementOpen(true);
+              }}
+              data-testid="detail-replacement-btn"
+            >
+              <ShieldAlert className="h-4 w-4" aria-hidden="true" />
+              <span>Registrar reposición por fuga/daño</span>
             </Button>
           ) : null}
 
@@ -471,7 +506,10 @@ export function OrderDetailView({ orderId }: { orderId: string }) {
                   >
                     Total del pedido
                   </td>
-                  <td className="cge-num px-5 py-3.5 text-right text-lg font-bold text-[var(--primary)]">
+                  <td
+                    data-testid="detail-order-total"
+                    className="cge-num px-5 py-3.5 text-right text-lg font-bold text-[var(--primary)]"
+                  >
                     {formatNio(order.totalNio)}
                   </td>
                 </tr>
@@ -628,11 +666,45 @@ export function OrderDetailView({ orderId }: { orderId: string }) {
                     className="space-y-2 rounded-lg border border-[var(--border)] p-3.5 text-xs"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-semibold text-[var(--foreground)]">
-                        Despacho #{order.deliveries.length - idx}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-[var(--foreground)]">
+                          {delivery.deliveryType === 'DAMAGED_REPLACEMENT'
+                            ? `Reposición #${order.deliveries.length - idx}`
+                            : `Despacho #${order.deliveries.length - idx}`}
+                        </span>
+                        {delivery.deliveryType === 'DAMAGED_REPLACEMENT' ? (
+                          <Badge
+                            variant="warning"
+                            data-testid="delivery-replacement-badge"
+                          >
+                            Reposición (sin cobro adicional)
+                          </Badge>
+                        ) : null}
+                      </div>
                       <DeliveryStatusBadge status={delivery.status} />
                     </div>
+                    {delivery.replacementItems &&
+                    delivery.replacementItems.length > 0 ? (
+                      <div className="flex flex-wrap items-center gap-1.5 rounded-md bg-[var(--surface-subtle)] px-2.5 py-1.5">
+                        <span className="text-[11px] font-semibold text-[var(--text-secondary)]">
+                          Cilindros a reponer:
+                        </span>
+                        {delivery.replacementItems.map((ri) => (
+                          <span
+                            key={ri.productId}
+                            className="inline-flex items-center gap-1 text-xs"
+                          >
+                            <strong className="cge-num">{ri.quantity}×</strong>
+                            <CylinderBrandChip
+                              brandName={ri.brandName ?? ri.productName}
+                              sizeLabel={ri.sizeLabel}
+                              colorHex={ri.brandColorHex}
+                              className="py-0 text-[11px]"
+                            />
+                          </span>
+                        ))}
+                      </div>
+                    ) : null}
                     <div className="space-y-1">
                       {delivery.participants.map((p) => (
                         <div
@@ -750,23 +822,64 @@ export function OrderDetailView({ orderId }: { orderId: string }) {
           </div>
         </div>
 
-        <div className="flex items-start gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-4 text-xs text-[var(--text-secondary)]">
-          <ShieldAlert
-            className="mt-0.5 h-4 w-4 shrink-0 text-[var(--primary)]"
-            aria-hidden="true"
-          />
-          <div>
-            <p className="font-semibold text-[var(--foreground)]">
-              Reemplazo por cilindro dañado o con fuga
-            </p>
-            <p className="mt-0.5">
-              El flujo de reposición por cilindro defectuoso o con fuga se habilitará junto con el control de inventario y Kardex para asegurar la trazabilidad de envases.
-            </p>
+        <div className="flex flex-col justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 text-xs text-[var(--text-secondary)]">
+          <div className="flex items-start gap-3">
+            <ShieldAlert
+              className="mt-0.5 h-4 w-4 shrink-0 text-[var(--primary)]"
+              aria-hidden="true"
+            />
+            <div>
+              <p className="font-semibold text-[var(--foreground)]">
+                Reposición por cilindro dañado o con fuga
+              </p>
+              <p className="mt-0.5">
+                {canDispatchReplacement
+                  ? 'Despacha un cilindro en buen estado sin cobrar de nuevo al cliente y registra el retiro del envase defectuoso en custodia y Kardex.'
+                  : order.status !== 'DELIVERED'
+                    ? 'Disponible únicamente una vez que el pedido haya sido entregado al cliente.'
+                    : order.activeDelivery
+                      ? 'Ya existe una entrega o reposición activa para este pedido.'
+                      : 'Este pedido no contiene cilindros elegibles para reposición por fuga o daño.'}
+              </p>
+            </div>
           </div>
+          {canDispatchReplacement ? (
+            <div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setSuccessNotice(null);
+                  setErrorMsg(null);
+                  setReplacementOpen(true);
+                }}
+                data-testid="detail-replacement-card-btn"
+              >
+                <ShieldAlert className="h-4 w-4" aria-hidden="true" />
+                <span>Registrar reposición por fuga/daño</span>
+              </Button>
+            </div>
+          ) : null}
         </div>
       </div>
 
       {/* Modales blindados bajo demanda */}
+      {replacementOpen && establishmentId ? (
+        <DamagedReplacementModal
+          open={replacementOpen}
+          order={order}
+          establishmentId={establishmentId}
+          onClose={() => setReplacementOpen(false)}
+          onSuccess={() => {
+            setReplacementOpen(false);
+            setSuccessNotice(
+              'Reposición por fuga/daño despachada correctamente (sin cobro adicional).',
+            );
+            setRefreshTick((t) => t + 1);
+          }}
+        />
+      ) : null}
       {assignMode ? (
         <AssignDeliveryModal
           open={Boolean(assignMode)}

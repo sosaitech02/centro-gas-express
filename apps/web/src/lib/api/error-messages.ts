@@ -182,6 +182,52 @@ export function getHumanErrorMessage(
       return 'No hay un tipo de cambio vigente configurado para calcular el cambio en córdobas. Consulta con el Administrador General.';
     case 'INVALID_EXPECTED_TENDER_AMOUNT':
       return 'Ingresa un monto válido mayor a cero con hasta 2 decimales.';
+    case 'INSUFFICIENT_INVENTORY':
+      return 'No hay existencias suficientes en bodega para completar esta operación. Verifica el saldo disponible en Inventario y Kardex.';
+    case 'INSUFFICIENT_CUSTODY':
+      return 'No hay suficientes unidades registradas en la custodia del motorizado para completar esta operación. Solicita a oficina registrar la carga en Custodia Motorizados.';
+    case 'INVALID_STOCK_CONDITION_FOR_PRODUCT':
+      return 'La condición seleccionada no aplica para este tipo de producto. Los cilindros usan Llenos, Vacíos o Dañados / Con fuga; agua y accesorios usan Estándar.';
+    case 'INVALID_LOAD_CONDITION':
+      return 'Solo se pueden cargar a custodia unidades disponibles para entrega (Llenos en cilindros o Estándar en accesorios).';
+    case 'INVALID_QUANTITY_DELTA':
+      return 'La cantidad del ajuste debe ser un número entero distinto de cero.';
+    case 'PRODUCT_NOT_FOUND':
+      return 'El producto seleccionado no existe en este establecimiento.';
+    case 'PRODUCT_INACTIVE':
+      return 'El producto seleccionado está inactivo y no admite esta operación.';
+    case 'SUPPLIER_ALREADY_EXISTS':
+      return 'Ya existe un proveedor registrado con ese nombre en este establecimiento.';
+    case 'SUPPLIER_NOT_FOUND':
+      return 'No encontramos el proveedor seleccionado en este establecimiento.';
+    case 'SUPPLIER_INACTIVE':
+      return 'El proveedor seleccionado está inactivo. Actívalo o selecciona otro proveedor activo.';
+    case 'PURCHASE_NOT_FOUND':
+      return 'No encontramos la compra solicitada en este establecimiento.';
+    case 'PURCHASE_ALREADY_CONFIRMED':
+      return 'Esta compra ya fue confirmada e ingresada al inventario.';
+    case 'PURCHASE_ALREADY_VOIDED':
+      return 'Esta compra ya se encuentra anulada.';
+    case 'PURCHASE_CONFIRMED_CANNOT_BE_CANCELLED':
+      return 'Una compra confirmada ya impactó el inventario y no puede anularse. Si requieres corregir existencias, solicita un ajuste al Administrador General.';
+    case 'EMPTIES_RETURN_NOT_APPLICABLE':
+      return 'La entrega de envases vacíos al proveedor solo aplica para cilindros de gas.';
+    case 'DUPLICATE_PRODUCT_IN_PURCHASE':
+    case 'DUPLICATE_PRODUCT_IN_BATCH':
+    case 'DUPLICATE_ITEM_IN_BATCH':
+      return 'No repitas el mismo producto en dos líneas distintas; consolida la cantidad en una sola fila.';
+    case 'DAMAGED_REPLACEMENT_REQUIRES_DELIVERED_ORDER':
+      return 'Solo se puede registrar una reposición por fuga o daño sobre un pedido que ya fue entregado.';
+    case 'ORDER_HAS_NO_ELIGIBLE_CYLINDERS':
+      return 'Este pedido no contiene cilindros elegibles para reposición por fuga o daño.';
+    case 'REPLACEMENT_REASON_REQUIRED':
+      return 'Describe el motivo de la reposición por fuga o daño (mínimo 5 caracteres).';
+    case 'INVALID_REPLACEMENT_ITEM':
+      return 'Verifica el cilindro y la cantidad seleccionada para reposición; no puede superar lo entregado en el pedido original.';
+    case 'REPLACEMENT_ITEMS_ONLY_FOR_DAMAGED_REPLACEMENT':
+      return 'La selección de cilindros a reponer solo aplica para despachos de reposición por fuga o daño.';
+    case 'CUSTODY_ACCESS_DENIED':
+      return 'Solo puedes consultar tu propia custodia de cilindros.';
     case 'VALIDATION_ERROR':
       return 'Revisa los campos del formulario; algunos datos no tienen el formato correcto.';
     default:
